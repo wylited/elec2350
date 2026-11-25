@@ -56,7 +56,7 @@ Because =$zero= is always available as a source operand, MIPS omits dedicated op
 - *Register copy*: =add $t0, $t1, $zero= or =addu $t0, $t1, $zero= copies =$t1= into =$t0=.
 - *Two's-complement negation*: =sub $t0, $zero, $t1= computes =-$t1= (trapping on =-2^31=); =subu $t0, $zero, $t1= wraps.
 - *Bitwise NOT*: =nor $t0, $t1, $zero= computes =~$t1=.
-- *Load small signed constant*: =addi $t0, $zero, -42= sets =$t0 = -42=.
+- *Load small signed constant*: =addi $t0, $zero, -42= sets ~$t0 = -42~.
 
 ** Preserved versus non-preserved registers
 
@@ -68,16 +68,16 @@ Every other role in the register table is a software ABI contract between caller
 
 * Integer arithmetic
 
-MIPS provides six core 32-bit addition and subtraction instructions. At the ALU adder level, every pair (=add=/=addu=, =sub=/=subu=, =addi=/=addiu=) executes the exact same 32-bit two's-complement binary arithmetic. The trailing =u= controls only whether signed overflow triggers an exception trap.
+MIPS provides six core 32-bit addition and subtraction instructions. At the ALU adder level, every pair (=add= / =addu=, =sub= / =subu=, =addi= / =addiu=) executes the exact same 32-bit two's-complement binary arithmetic. The trailing =u= controls only whether signed overflow triggers an exception trap.
 
 | Instruction | Format | Operation                  | Immediate range   | Signed overflow |
 |-------------+--------+----------------------------+-------------------+-----------------|
-| =add=       | R      | =rd = rs + rt=             | n/a               | Traps           |
-| =addu=      | R      | =rd = rs + rt=             | n/a               | Wraps mod 2^32  |
-| =sub=       | R      | =rd = rs - rt=             | n/a               | Traps           |
-| =subu=      | R      | =rd = rs - rt=             | n/a               | Wraps mod 2^32  |
-| =addi=      | I      | =rt = rs + SignExt(imm16)= | =-32768..32767=   | Traps           |
-| =addiu=     | I      | =rt = rs + SignExt(imm16)= | =-32768..32767=   | Wraps mod 2^32  |
+| =add=       | R      | ~rd = rs + rt~             | n/a               | Traps           |
+| =addu=      | R      | ~rd = rs + rt~             | n/a               | Wraps mod 2^32  |
+| =sub=       | R      | ~rd = rs - rt~             | n/a               | Traps           |
+| =subu=      | R      | ~rd = rs - rt~             | n/a               | Wraps mod 2^32  |
+| =addi=      | I      | ~rt = rs + SignExt(imm16)~ | =-32768..32767=   | Traps           |
+| =addiu=     | I      | ~rt = rs + SignExt(imm16)~ | =-32768..32767=   | Wraps mod 2^32  |
 
 ** Why MIPS omits subi
 
@@ -90,7 +90,7 @@ Watch the asymmetric 16-bit signed boundary =-32768..32767= (=-2^15= to =2^15 - 
 
 ** Overflow detection: trap versus wrap
 
-Signed two's-complement overflow occurs only when operands have compatible signs that force the result across the 32-bit sign boundary (=-2^31 = -2147483648= to =2^31 - 1 = 2147483647=):
+Signed two's-complement overflow occurs only when operands have compatible signs that force the result across the 32-bit sign boundary (~-2^31 = -2147483648~ to ~2^31 - 1 = 2147483647~):
 
 | Operation | Operand A sign | Operand B sign | Result sign indicating overflow |
 |-----------+----------------+----------------+---------------------------------|
@@ -111,20 +111,20 @@ MIPS provides three shift directions—logical left, logical right, and arithmet
 
 | Instruction | Format | Operation (32-bit)                   | Shift count source  |
 |-------------+--------+--------------------------------------+---------------------|
-| =sll=       | R      | =rd = rt << shamt= (0s on right)     | 5-bit =shamt= 0..31 |
-| =srl=       | R      | =rd = rt >>> shamt= (0s on left)     | 5-bit =shamt= 0..31 |
-| =sra=       | R      | =rd = rt >> shamt= (copy bit 31)     | 5-bit =shamt= 0..31 |
-| =sllv=      | R      | =rd = rt << (rs & 31)=               | Low 5 bits of =rs=  |
-| =srlv=      | R      | =rd = rt >>> (rs & 31)=              | Low 5 bits of =rs=  |
-| =srav=      | R      | =rd = rt >> (rs & 31)=               | Low 5 bits of =rs=  |
+| =sll=       | R      | ~rd = rt << shamt~ (0s on right)     | 5-bit =shamt= 0..31 |
+| =srl=       | R      | ~rd = rt >>> shamt~ (0s on left)     | 5-bit =shamt= 0..31 |
+| =sra=       | R      | ~rd = rt >> shamt~ (copy bit 31)     | 5-bit =shamt= 0..31 |
+| =sllv=      | R      | ~rd = rt << (rs & 31)~               | Low 5 bits of =rs=  |
+| =srlv=      | R      | ~rd = rt >>> (rs & 31)~              | Low 5 bits of =rs=  |
+| =srav=      | R      | ~rd = rt >> (rs & 31)~               | Low 5 bits of =rs=  |
 
 Check the operand order on variable shifts carefully: in =sllv $rd, $rt, $rs=, the *second* operand (=$rt=) is the value being shifted and the *third* operand (=$rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
 
 ** Arithmetic meaning: multiply, unsigned divide, and floor division
 
 - *Logical left shift (=sll=)*: shifting left by =k= bits multiplies the value by =2^k= modulo =2^32=. Unlike =add=, =sll= never traps on overflow; bits shifted past bit 31 are discarded.
-- *Logical right shift (=srl=)*: inserts =0= bits into the vacant upper positions regardless of the sign bit. For an unsigned integer, =srl= by =k= divides by =2^k= and truncates toward zero. Applied to a negative signed word, =srl= clears bit 31 and turns the number positive (for example, =-16 = 0xFFFFFFF0= shifted logically right by 2 becomes =0x3FFFFFFC = 1073741820=).
-- *Arithmetic right shift (=sra=)*: replicates bit 31 (the sign bit) into the vacant upper positions. For any signed integer, =sra= by =k= divides by =2^k= and *floors toward negative infinity*. On even negative multiples of =2^k=, flooring matches C division: =-16 >> 2 = -4=. On odd negative numbers, they diverge: =-7= is =0xFFFFFFF9=, so =sra= by 1 yields =0xFFFFFFFC = -4=, whereas C integer division =-7 / 2= truncates toward zero and yields =-3=.
+- *Logical right shift (=srl=)*: inserts =0= bits into the vacant upper positions regardless of the sign bit. For an unsigned integer, =srl= by =k= divides by =2^k= and truncates toward zero. Applied to a negative signed word, =srl= clears bit 31 and turns the number positive (for example, ~-16 = 0xFFFFFFF0~ shifted logically right by 2 becomes ~0x3FFFFFFC = 1073741820~).
+- *Arithmetic right shift (=sra=)*: replicates bit 31 (the sign bit) into the vacant upper positions. For any signed integer, =sra= by =k= divides by =2^k= and *floors toward negative infinity*. On even negative multiples of =2^k=, flooring matches C division: ~-16 >> 2 = -4~. On odd negative numbers, they diverge: =-7= is =0xFFFFFFF9=, so =sra= by 1 yields ~0xFFFFFFFC = -4~, whereas C integer division =-7 / 2= truncates toward zero and yields =-3=.
 
 ** The 5-bit shamt limit and the canonical nop
 
@@ -178,15 +178,15 @@ MIPS provides four R-type bitwise instructions (=and=, =or=, =xor=, =nor=) and t
 
 | Instruction | Format | Operation                  | Primary bit-manipulation use       |
 |-------------+--------+----------------------------+------------------------------------|
-| =and=       | R      | =rd = rs & rt=             | Clear bits (0 in mask clears bit)  |
-| =or=        | R      | =rd = rs | rt=             | Set bits (1 in mask forces bit 1)  |
-| =xor=       | R      | =rd = rs ^ rt=             | Toggle bits (1 in mask flips bit)  |
-| =nor=       | R      | =rd = ~(rs | rt)=          | Invert: =nor $t0, $t1, $zero=      |
-| =andi=      | I      | =rt = rs & ZeroExt(imm16)= | Extract low 16-bit field           |
-| =ori=       | I      | =rt = rs | ZeroExt(imm16)= | Combine low 16 bits after =lui=    |
-| =xori=      | I      | =rt = rs ^ ZeroExt(imm16)= | Flip selected bits in low 16 bits  |
+| =and=       | R      | ~rd = rs & rt~             | Clear bits (0 in mask clears bit)  |
+| =or=        | R      | ~rd = rs OR rt~             | Set bits (1 in mask forces bit 1)  |
+| =xor=       | R      | ~rd = rs ^ rt~             | Toggle bits (1 in mask flips bit)  |
+| =nor=       | R      | ~rd = NOT(rs OR rt)~          | Invert: =nor $t0, $t1, $zero=      |
+| =andi=      | I      | ~rt = rs & ZeroExt(imm16)~ | Extract low 16-bit field           |
+| =ori=       | I      | ~rt = rs OR ZeroExt(imm16)~ | Combine low 16 bits after =lui=    |
+| =xori=      | I      | ~rt = rs ^ ZeroExt(imm16)~ | Flip selected bits in low 16 bits  |
 
-Because =A NOR 0 = ~(A | 0) = ~A=, MIPS synthesizes bitwise NOT in one hardware instruction: =nor $t0, $t1, $zero= computes =~$t1=. Passing =$zero= for both sources (=nor $t0, $zero, $zero=) produces =0xFFFFFFFF = -1= without any immediate operand.
+Because ~A NOR 0 = NOT (A | 0) = NOT A~, MIPS synthesizes bitwise NOT in one hardware instruction: =nor $t0, $t1, $zero= computes =~$t1=. Passing =$zero= for both sources (=nor $t0, $zero, $zero=) produces ~0xFFFFFFFF = -1~ without any immediate operand.
 
 ** Sign-extend versus zero-extend
 
@@ -244,8 +244,8 @@ main:
 
 HW1 Q3 tests shifts and immediate zero-extension together using two starting registers:
 
-- =$t0 = 0xBBBBBBBB= (binary =1011 1011 1011 1011 1011 1011 1011 1011=)
-- =$t1 = 0x1234589A= (binary =0001 0010 0011 0100 0101 1000 1001 1010=)
+- ~$t0 = 0xBBBBBBBB~ (binary =1011 1011 1011 1011 1011 1011 1011 1011=)
+- ~$t1 = 0x1234589A~ (binary =0001 0010 0011 0100 0101 1000 1001 1010=)
 
 Walk through all three sub-questions bit by bit.
 
@@ -253,26 +253,26 @@ Walk through all three sub-questions bit by bit.
 
 Execute =sll $t2, $t0, 4= followed by =or $t2, $t2, $t1=.
 
-- Shifting =0xBBBBBBBB= left by 4 bits shifts by exactly one hex digit and inserts =0= in the lowest nibble: =$t2 = 0xBBBBBBB0=.
-- Now OR each nibble of =0xBBBBBBB0= with =0x1234589A=: =B|1=B=, =B|2=B=, =B|3=B=, =B|4=F=, =B|5=F=, =B|8=B=, =B|9=B=, =0|A=A=.
-- Result: =$t2 = 0xBBBFFBBA= (signed 32-bit decimal =-1145046086=).
+- Shifting =0xBBBBBBBB= left by 4 bits shifts by exactly one hex digit and inserts =0= in the lowest nibble: ~$t2 = 0xBBBBBBB0~.
+- Now OR each nibble of =0xBBBBBBB0= with =0x1234589A=: ~B|1=B~, ~B|2=B~, ~B|3=B~, ~B|4=F~, ~B|5=F~, ~B|8=B~, ~B|9=B~, ~0|A=A~.
+- Result: ~$t2 = 0xBBBFFBBA~ (signed 32-bit decimal =-1145046086=).
 
 ** Part (b): sll by 4 then andi with -1 (0xFFFF)
 
 On paper and in SPIM, HW1 Q3(b) writes =sll $t2, $t0, 4= followed by =andi $t2, $t2, -1=.
 
-- Step 1 gives =$t2 = 0xBBBBBBB0=.
+- Step 1 gives ~$t2 = 0xBBBBBBB0~.
 - Step 2 is the classic zero-extension trap. SPIM accepts =-1= and encodes its low 16 bits into the instruction's immediate field as =0xFFFF=. When the CPU executes =andi=, hardware *zero-extends* =0xFFFF= to =0x0000FFFF= (not =0xFFFFFFFF=).
-- Masking =0xBBBBBBB0 & 0x0000FFFF= clears the entire upper halfword and keeps the lower halfword intact: =$t2 = 0x0000BBB0= (decimal =48048=).
+- Masking =0xBBBBBBB0 & 0x0000FFFF= clears the entire upper halfword and keeps the lower halfword intact: ~$t2 = 0x0000BBB0~ (decimal =48048=).
 - Kernel spelling note: our browser MIPS32 kernel enforces strict unsigned =0..65535= bounds on =andi=, =ori=, and =xori= and rejects negative literals. Write =andi $t2, $t2, 0xFFFF= in runnable code blocks, while recognizing that =andi $t2, $t2, -1= on paper exams and in SPIM encodes that exact same =0xFFFF= immediate.
 
 ** Part (c): srl by 3 then andi with 0xFFEF
 
 Execute =srl $t2, $t0, 3= followed by =andi $t2, $t2, 0xFFEF=.
 
-- Write =0xBBBBBBBB= in binary: eight copies of =1011=. Shifting right logically by 3 bits inserts =000= at the left. Each =1011= boundary carries its low 3 bits (=011=) into the next nibble, turning the top nibble into =0001= (=1=) and every remaining nibble into =0111= (=7=): =$t2 = 0x17777777=.
+- Write =0xBBBBBBBB= in binary: eight copies of =1011=. Shifting right logically by 3 bits inserts =000= at the left. Each =1011= boundary carries its low 3 bits (=011=) into the next nibble, turning the top nibble into =0001= (=1=) and every remaining nibble into =0111= (=7=): ~$t2 = 0x17777777~.
 - Next, =andi $t2, $t2, 0xFFEF= zero-extends =0xFFEF= to =0x0000FFEF=.
-- The upper four nibbles (=1777=) are masked with =0000= -> =0000=. In the lower four nibbles, =7777 & FFEF= clears bit 4 (=7 & E = 0111 & 1110 = 0110 = 6=), yielding =$t2 = 0x00007767= (decimal =30567=).
+- The upper four nibbles (=1777=) are masked with =0000= -> =0000=. In the lower four nibbles, =7777 & FFEF= clears bit 4 (~7 & E = 0111 & 1110 = 0110 = 6~), yielding ~$t2 = 0x00007767~ (decimal =30567=).
 
 | Sub-question | Shift step result | Masking instruction           | Final hex    | Signed decimal |
 |--------------+-------------------+-------------------------------+--------------+----------------|
@@ -360,7 +360,7 @@ Result in $t0 = 0x12345678
 
 Do not replace =ori= with =addi= when building a 32-bit constant. Whenever bit 15 of the lower halfword is =1= (any lower halfword in =0x8000..0xFFFF=), =addi= sign-extends the lower halfword to =0xFFFFlow16=, which is negative and *borrows 1 from the upper halfword*.
 
-- Counterexample: to build =0x1234FFFF=, writing =lui $t0, 0x1234= followed by =addi $t0, $t0, -1= (=0xFFFF=) computes =0x12340000 + 0xFFFFFFFF = 0x1233FFFF=, off by =0x00010000=.
+- Counterexample: to build =0x1234FFFF=, writing =lui $t0, 0x1234= followed by =addi $t0, $t0, -1= (=0xFFFF=) computes ~0x12340000 + 0xFFFFFFFF = 0x1233FFFF~, off by =0x00010000=.
 - Fix: =lui $t0, 0x1234= followed by =ori $t0, $t0, 0xFFFF= zero-extends =0xFFFF= to =0x0000FFFF= and yields =0x1234FFFF= for every bit pattern.
 - Note on memory addressing: when pairing =lui= with =lw $t1, low16($t0)= (where =lw= *must* sign-extend =low16=), compilers pre-increment the =lui= upper half by =1= whenever bit 15 of =low16= is =1=. For constant synthesis in registers, always use =lui= + =ori=.
 
@@ -409,7 +409,7 @@ When an exam asks whether a MIPS line is a valid *hardware* instruction, run a f
 
 - Does the mnemonic exist in MIPS32 hardware (not a pseudo-instruction or invented name like =subi=)?
 - Are the operand count and types right (registers versus immediates)?
-- Does any 16-bit immediate fit its exact range (signed =-32768..32767= for =addi=/=addiu=/=slti=/=lw=/=sw=; unsigned =0..65535= for =andi=/=ori=/=xori=)?
+- Does any 16-bit immediate fit its exact range (signed =-32768..32767= for =addi= / =addiu= / =slti= / =lw= / =sw=; unsigned =0..65535= for =andi= / =ori= / =xori=)?
 - Does any fixed shift amount (=shamt=) fit in 5 unsigned bits (=0..31=)?
 
 The table below covers all four canonical HW1 Q4 traps with their verdict, hardware reason, and valid hardware rewrite.
@@ -429,7 +429,7 @@ Lab 1 and exam optimization problems often cap the number of hardware instructio
 
 - *Zero a register without immediates*: =sub $s0, $s0, $s0=, =xor $s0, $s0, $s0=, or =add $s0, $zero, $zero= each clear =$s0= in one R-type instruction.
 - *Load a 16-bit constant in one op*: =addi $t0, $zero, -12= handles =-32768..32767=; =ori $t0, $zero, 0xF000= handles =0..65535=.
-- *Invert or set all ones in one op*: =nor $t0, $t1, $zero= computes =~$t1=; =nor $t0, $zero, $zero= or =addi $t0, $zero, -1= sets =$t0 = 0xFFFFFFFF=.
+- *Invert or set all ones in one op*: =nor $t0, $t1, $zero= computes =~$t1=; =nor $t0, $zero, $zero= or =addi $t0, $zero, -1= sets ~$t0 = 0xFFFFFFFF~.
 - *Count expanded hardware instructions, not source lines*: =li $t0, 0x12345678= and =la $t0, label= each expand to *two* hardware instructions (=lui= + =ori=). Always count the post-expansion instruction stream.
 
 * Pseudo-instruction expansion and $at clobbering
@@ -451,18 +451,26 @@ Assemblers such as SPIM, MARS, and this browser kernel accept convenient pseudo-
 
 * Drill
 
-- *Q1 (Bitwise NOT):* Write one real MIPS32 instruction that computes =$t0 = ~$t1=. *Answer:* =nor $t0, $t1, $zero=.
-- *Q2 (32-bit constant):* Load =0xABCD8001= into =$s0= using only real MIPS32 instructions. Why would =lui= followed by =addi= fail? *Answer:* =lui $s0, 0xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
-- *Q3 (Shift comparison):* Given =$t0 = 0xFFFFFFF8= (=-8=), compute =srl $t1, $t0, 1= and =sra $t2, $t0, 1= in hex and signed decimal. *Answer:* =srl= gives =0x7FFFFFFC= (=2147483644=); =sra= gives =0xFFFFFFFC= (=-4=).
-- *Q4 (Validity check):* Is =addi $t0, $t1, 40000= a valid hardware instruction? Fix it. *Answer:* Invalid because =40000 > 32767=; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
-- *Q5 (HW1 Q3 variant):* Given =$t0 = 0x12345678=, what is the result of =srl $t1, $t0, 8= followed by =andi $t1, $t1, 0x00FF=? *Answer:* =srl= yields =0x00123456=, and =andi 0x00FF= extracts the low byte =0x00000056= (=86=).
+- *Q1 (Bitwise NOT):* Write one real MIPS32 instruction that computes ~$t0 = NOT $t1~.
+- *Q2 (32-bit constant):* Load =0xABCD8001= into =$s0= using only real MIPS32 instructions. Why would =lui= followed by =addi= fail?
+- *Q3 (Shift comparison):* Given ~$t0 = 0xFFFFFFF8~ (=-8=), compute =srl $t1, $t0, 1= and =sra $t2, $t0, 1= in hex and signed decimal.
+- *Q4 (Validity check):* Is =addi $t0, $t1, 40000= a valid hardware instruction? Fix it.
+- *Q5 (HW1 Q3 variant):* Given ~$t0 = 0x12345678~, what is the result of =srl $t1, $t0, 8= followed by =andi $t1, $t1, 0x00FF=?
+
+#+BEGIN_SOLUTION
+- *Q1 (Bitwise NOT):* =nor $t0, $t1, $zero=.
+- *Q2 (32-bit constant):* =lui $s0, 0xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
+- *Q3 (Shift comparison):* =srl= gives =0x7FFFFFFC= (=2147483644=); =sra= gives =0xFFFFFFFC= (=-4=).
+- *Q4 (Validity check):* Invalid because =40000 > 32767=; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
+- *Q5 (HW1 Q3 variant):* =srl= yields =0x00123456=, and =andi 0x00FF= extracts the low byte =0x00000056= (=86=).
+#+END_SOLUTION
 
 * Common traps
 
 - *Writing =subi=:* MIPS has no =subi=; negate the constant and use =addi=.
 - *Assuming =andi $t0, $t0, -1= keeps all 32 bits:* =andi= zero-extends =0xFFFF= to =0x0000FFFF=, wiping out the upper 16 bits.
 - *Pairing =lui= with =addi= for 32-bit constants:* any lower halfword with bit 15 = 1 (=0x8000..0xFFFF=) sign-extends negative and subtracts 1 from the upper halfword; always pair =lui= with =ori=.
-- *Passing =shamt >= 32= to =sll=/=srl=/=sra=:* the 5-bit =shamt= field holds only =0..31=.
+- *Passing ~shamt >= 32~ to =sll= / =srl= / =sra=:* the 5-bit =shamt= field holds only =0..31=.
 - *Storing user values in =$at=:* pseudo-instructions such as =blt= and =bge= silently overwrite =$at=.
 
 * Sources

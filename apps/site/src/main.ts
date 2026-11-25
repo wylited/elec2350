@@ -4,6 +4,9 @@ import { mountSite } from '@didact/core';
 import type { PageSpec } from '@didact/core';
 import { cKernel } from '@didact/kernel-c';
 import { mipsKernel } from '@didact/kernel-mips';
+// Pre-rendered prose math and static diagrams; compiled from the org pages
+// by apps/site/typst/vite.ts. The executable typst KERNEL stays separate.
+import typstArtifacts from 'virtual:didact-typst';
 
 // Nav order, by page file stem. Add a stem here when you add a page.
 const PAGE_ORDER = [
@@ -42,6 +45,7 @@ for (const name of PAGE_ORDER) {
   pages.push({
     title: orgSource.match(/^#\+TITLE:\s*(.+)$/m)?.[1]?.trim() || name,
     orgSource,
+    file: `${name}.org`,
   });
 }
 for (const path of Object.keys(sources)) {
@@ -57,6 +61,8 @@ mountSite({
   root,
   kernels: [mipsKernel, cKernel],
   pages,
+  brand: 'ELEC2350',
   // the lesson list is the primary way around the site
   navView: 'pages',
+  typst: { artifacts: typstArtifacts },
 });

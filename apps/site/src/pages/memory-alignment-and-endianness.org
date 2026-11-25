@@ -40,7 +40,7 @@ MIPS software conventions divide the 4 GiB space into fixed regions so code, sta
 - *Text segment* (=0x00400000=): holds assembled machine instructions from =.text=. Every instruction is 4 bytes wide, so the program counter =PC= advances by 4 on sequential execution.
 - *Static data segment* (=0x10010000=): holds global variables, arrays, and string literals declared under =.data=. The global pointer =$gp= starts at =0x10008000= so signed 16-bit offsets from =$gp= reach 64 KiB of static data in one instruction.
 - *Heap*: grows upward from the end of static data toward higher addresses as dynamic memory is allocated.
-- *Stack*: starts at =$sp = 0x7FFFEFFC= and grows downward toward lower addresses as functions push call frames.
+- *Stack*: starts at ~$sp = 0x7FFFEFFC~ and grows downward toward lower addresses as functions push call frames.
 
 * Word loads, stores, and the x4 scaling rule
 
@@ -48,14 +48,14 @@ MIPS software conventions divide the 4 GiB space into fixed regions so code, sta
 
 Both =lw= (load word) and =sw= (store word) are I-type instructions that transfer 32 bits between a register and memory using base-plus-offset addressing:
 
-- =lw $rt, offset($rs)= reads the 4-byte word at =EA = $rs + sign_ext(offset16)= into =$rt=.
-- =sw $rt, offset($rs)= writes the 32-bit value in =$rt= into the 4-byte word at =EA = $rs + sign_ext(offset16)=.
+- =lw $rt, offset($rs)= reads the 4-byte word at ~EA = $rs + sign_ext(offset16)~ into =$rt=.
+- =sw $rt, offset($rs)= writes the 32-bit value in =$rt= into the 4-byte word at ~EA = $rs + sign_ext(offset16)~.
 
 The 16-bit immediate =offset16= is signed (range =-32768= to =+32767= bytes) and is always a *byte* offset, never a word index. Watch the operand order on =sw=: unlike ALU instructions where the first operand is the destination, the first operand of =sw= is the *source register* whose value is written to memory. Writing =sw $t1, 8($t0)= copies =$t1= into =Mem[$t0 + 8]=, not the reverse.
 
 ** HW1 Q1(b) exact worked array problem
 
-Consider the HW1 Q1(b) setup: a 32-bit integer array =A= starts at =A[0] = 0x2C= (held in base register =$t0=), with adjacent variables =b = 0x30= and =sum = 0x54=. Translate =sum = A[2] - A[6] + 42= into MIPS.
+Consider the HW1 Q1(b) setup: a 32-bit integer array =A= starts at ~A[0] = 0x2C~ (held in base register =$t0=), with adjacent variables ~b = 0x30~ and ~sum = 0x54~. Translate ~sum = A[2] - A[6] + 42~ into MIPS.
 
 Because each word is 4 bytes wide, multiply every array index by 4 to obtain its byte offset from =$t0=:
 
@@ -63,9 +63,9 @@ Because each word is 4 bytes wide, multiply every array index by 4 to obtain its
 |----------+-------+------------------------+------------------+--------------|
 | =A[0]=   | 0     | 0                      | =0x2C=           | =0($t0)=     |
 | =b=      | -     | 4                      | =0x30=           | =4($t0)=     |
-| =A[2]=   | 2     | =2 * 4 = 8=            | =0x2C + 8 = 0x34= | =8($t0)=    |
-| =A[6]=   | 6     | =6 * 4 = 24=           | =0x2C + 24 = 0x44= | =24($t0)=  |
-| =sum=    | -     | =0x54 - 0x2C = 40=     | =0x54=           | =40($t0)=    |
+| =A[2]=   | 2     | ~2 * 4 = 8~            | ~0x2C + 8 = 0x34~ | =8($t0)=    |
+| =A[6]=   | 6     | ~6 * 4 = 24~           | ~0x2C + 24 = 0x44~ | =24($t0)=  |
+| =sum=    | -     | ~0x54 - 0x2C = 40~     | =0x54=           | =40($t0)=    |
 
 The 4-instruction core computation loads =A[2]= from =8($t0)= and =A[6]= from =24($t0)=, subtracts them, and adds =42=:
 
@@ -81,9 +81,9 @@ If the problem also asks you to write =sum= back into memory at address =0x54= (
 
 ** Constant offsets and runtime scaling with sll
 
-When an index is a compile-time constant such as =A[2]= or =A[6]=, multiply by 4 yourself and place the byte offset in the immediate field (=8($s0)=, =24($s0)=). When an index =i= lives in a register such as =$s2= at runtime, shift left by 2 bits with =sll $t0, $s2, 2= (multiplying by =2^2 = 4=), add the byte offset to the base address with =addu $t1, $s0, $t0=, and dereference =0($t1)=.
+When an index is a compile-time constant such as =A[2]= or =A[6]=, multiply by 4 yourself and place the byte offset in the immediate field (=8($s0)=, =24($s0)=). When an index =i= lives in a register such as =$s2= at runtime, shift left by 2 bits with =sll $t0, $s2, 2= (multiplying by ~2^2 = 4~), add the byte offset to the base address with =addu $t1, $s0, $t0=, and dereference =0($t1)=.
 
-The runnable program below computes =sum = A[2] - A[6] + 42= over a 7-word array in =.data=, then swaps =A[0]= and =A[1]= in memory. After running it, inspect the =.data= hexdump panel at =0x10010000= to verify that the first two words swapped from =10, 20= (=0x0000000A, 0x00000014=) to =20, 10=.
+The runnable program below computes ~sum = A[2] - A[6] + 42~ over a 7-word array in =.data=, then swaps =A[0]= and =A[1]= in memory. After running it, inspect the =.data= hexdump panel at =0x10010000= to verify that the first two words swapped from =10, 20= (=0x0000000A, 0x00000014=) to =20, 10=.
 
 #+NAME: array-expr-and-swap
 #+BEGIN_SRC mips
@@ -132,7 +132,7 @@ main:
 #+RESULTS:
 : 80 20 10
 
-When an index changes on every iteration of a loop, scale the loop index with =sll= by 2 before adding to the base register. The block below sums five 32-bit words (=3 + 7 + 11 + 15 + 19 = 55=).
+When an index changes on every iteration of a loop, scale the loop index with =sll= by 2 before adding to the base register. The block below sums five 32-bit words (~3 + 7 + 11 + 15 + 19 = 55~).
 
 #+NAME: scaled-array-sum
 #+BEGIN_SRC mips
@@ -204,8 +204,8 @@ MIPS hardware enforces *natural alignment*: a transfer of size =k= bytes must st
 
 | Instructions      | Transfer size | Alignment rule   | Low address bits |
 |-------------------+---------------+------------------+------------------|
-| =lw=, =sw=        | 4 bytes       | =addr mod 4 = 0= | =...00=          |
-| =lh=, =lhu=, =sh= | 2 bytes       | =addr mod 2 = 0= | =...0=           |
+| =lw=, =sw=        | 4 bytes       | ~addr mod 4 = 0~ | =...00=          |
+| =lh=, =lhu=, =sh= | 2 bytes       | ~addr mod 2 = 0~ | =...0=           |
 | =lb=, =lbu=, =sb= | 1 byte        | any address      | any              |
 
 Alignment lets the memory controller fetch a word or halfword in a single bus transaction without splitting a transfer across two 4-byte memory rows. Violating alignment on =lw=, =sw=, =lh=, =lhu=, or =sh= raises an address exception and halts execution.
@@ -222,7 +222,7 @@ In the =.data= segment, assembler directives lay out bytes sequentially starting
 | =.space n=    | Reserves =n= uninitialized bytes with no auto-alignment    |
 | =.align n=    | Advances the location counter to a =2^n=-byte boundary     |
 
-Watch =.space= and =.byte= followed by manual word access: =.byte 1= followed immediately by =.space 16= places the buffer at an odd address (=0x10010001=). Inserting =.align 2= before a buffer guarantees a =2^2 = 4=-byte boundary so =lw= and =sw= will not trap.
+Watch =.space= and =.byte= followed by manual word access: =.byte 1= followed immediately by =.space 16= places the buffer at an odd address (=0x10010001=). Inserting =.align 2= before a buffer guarantees a ~2^2 = 4=-byte boundary so =lw~ and =sw= will not trap.
 
 The short block below loads a word from =word0 + 1= (=0x10010001=), which ends in binary =01= and fails the mod-4 check. Running it triggers an unaligned word-load trap rather than producing output, so no output block is shown.
 
@@ -308,7 +308,7 @@ Check the environment on every problem. ELEC2350 lecture slides, tutorials, and 
 
 ** Complete sub-word load matrix for 0x123489AB
 
-Suppose the 32-bit word =0x123489AB= is stored with =sw= at =$s0 = 0x10010000=. First write down the four bytes in memory under each endianness:
+Suppose the 32-bit word =0x123489AB= is stored with =sw= at ~$s0 = 0x10010000~. First write down the four bytes in memory under each endianness:
 
 | Address      | Offset | Little-endian byte | Big-endian byte |
 |--------------+--------+--------------------+-----------------|
@@ -410,6 +410,8 @@ C strings declared with =.asciiz= are arrays of 1-byte ASCII characters terminat
 
 The runnable block below walks =.asciiz "elec2350"= in =.data=, computes its length (=8=), converts lowercase letters to uppercase in place while leaving digits untouched, and prints both the length and the modified string.
 
+#+EXERCISE: Verify byte-loop strlen and ASCII uppercase conversion
+#+CHECK: 8 ELEC2350
 #+NAME: ascii-strlen-upper
 #+BEGIN_SRC mips
         .data
@@ -465,7 +467,7 @@ str_done:
 
 HW1 Q8 tests whether you separate *instruction fetches* from *data memory accesses*. Every dynamic instruction executed by the CPU must first be fetched from =.text=, contributing 1 instruction fetch. Only explicit load and store instructions (=lw=, =sw=, =lb=, =lbu=, =lh=, =lhu=, =sb=, =sh=) touch data memory, contributing 1 data access each. Register-only ALU instructions, shifts, jumps, and branches make 0 data memory accesses.
 
-Take the 7-instruction loop body from =scaled-array-sum= above, running for =N = 5= iterations (=i = 0, 1, 2, 3, 4=, plus the final exit check when =i = 5=):
+Take the 7-instruction loop body from =scaled-array-sum= above, running for ~N = 5~ iterations (~i = 0, 1, 2, 3, 4~, plus the final exit check when ~i = 5~):
 
 | Instruction          | Executions | Inst. fetches | Data accesses |
 |----------------------+------------+---------------+---------------|
@@ -478,19 +480,27 @@ Take the 7-instruction loop body from =scaled-array-sum= above, running for =N =
 | =j loop=             | 5          | 5             | 0             |
 | *Loop total*         | *36*       | *36*          | *5*           |
 
-- *Instruction fetches*: =5 * 7 + 1 = 36= (always include the final taken =beq= that exits the loop).
-- *Data memory accesses*: =5 * 1 = 5= (one per =lw=; zero for =beq=, =sll=, =addu=, =addiu=, and =j=).
-- *Total memory accesses*: =36 + 5 = 41=.
+- *Instruction fetches*: ~5 * 7 + 1 = 36~ (always include the final taken =beq= that exits the loop).
+- *Data memory accesses*: ~5 * 1 = 5~ (one per =lw=; zero for =beq=, =sll=, =addu=, =addiu=, and =j=).
+- *Total memory accesses*: ~36 + 5 = 41~.
 
-Watch pseudo-instructions if an exam question includes setup code before the loop: =la $s0, nums= expands into two core instructions (=lui= plus =ori=), which costs 2 instruction fetches rather than 1. Likewise, =ascii-strlen-upper= executes =lbu= 9 times (8 characters plus the NUL byte) and =sb= 4 times (only on ='e', 'l', 'e', 'c'=), for =9 + 4 = 13= data memory accesses inside =str_loop=.
+Watch pseudo-instructions if an exam question includes setup code before the loop: =la $s0, nums= expands into two core instructions (=lui= plus =ori=), which costs 2 instruction fetches rather than 1. Likewise, =ascii-strlen-upper= executes =lbu= 9 times (8 characters plus the NUL byte) and =sb= 4 times (only on ='e', 'l', 'e', 'c'=), for ~9 + 4 = 13~ data memory accesses inside =str_loop=.
 
 * Drill
 
-- *Q1 (Array offset):* Given =$s0 = 0x10010000= pointing to =int A[]=, write the MIPS load for =A[10]= and state its exact byte address. *Answer:* =lw $t0, 40($s0)= at address =0x10010028=.
-- *Q2 (Sub-word sign extension):* Address =0x10010000= holds byte =0x9C=. What 32-bit hex value do =lb $t0, 0($s0)= and =lbu $t1, 0($s0)= load? *Answer:* =lb= loads =0xFFFFFF9C= (=-100=); =lbu= loads =0x0000009C= (=156=).
-- *Q3 (Endianness):* Store =0xCAFEBABE= at =0x10010000=. What does =lh $t0, 0($s0)= load on a little-endian machine versus a big-endian machine? *Answer:* Little-endian loads =0xFFFFBABE=; big-endian loads =0xFFFFCAFE= (both sign-extend bit 15 = 1).
-- *Q4 (Struct padding):* Compute =sizeof(struct { short x; char y; int z; char w; })= on MIPS32. *Answer:* =x= at 0..1, =y= at 2, 1B pad at 3, =z= at 4..7, =w= at 8, 3B tail pad at 9..11 -> *12 bytes*.
-- *Q5 (Memory access count):* A loop of 6 instructions containing 1 =lw= and 1 =sw= executes 10 full iterations plus 1 final failing branch. How many instruction fetches and data accesses occur? *Answer:* =10 * 6 + 1 = 61= instruction fetches and =10 * 2 = 20= data accesses (=81= total).
+- *Q1 (Array offset):* Given ~$s0 = 0x10010000~ pointing to =int A[]=, write the MIPS load for =A[10]= and state its exact byte address.
+- *Q2 (Sub-word sign extension):* Address =0x10010000= holds byte =0x9C=. What 32-bit hex value do =lb $t0, 0($s0)= and =lbu $t1, 0($s0)= load?
+- *Q3 (Endianness):* Store =0xCAFEBABE= at =0x10010000=. What does =lh $t0, 0($s0)= load on a little-endian machine versus a big-endian machine?
+- *Q4 (Struct padding):* Compute =sizeof(struct { short x; char y; int z; char w; })= on MIPS32.
+- *Q5 (Memory access count):* A loop of 6 instructions containing 1 =lw= and 1 =sw= executes 10 full iterations plus 1 final failing branch. How many instruction fetches and data accesses occur?
+
+#+BEGIN_SOLUTION
+- *Q1 (Array offset):* =lw $t0, 40($s0)= at address =0x10010028=.
+- *Q2 (Sub-word sign extension):* =lb= loads =0xFFFFFF9C= (=-100=); =lbu= loads =0x0000009C= (=156=).
+- *Q3 (Endianness):* Little-endian loads =0xFFFFBABE=; big-endian loads =0xFFFFCAFE= (both sign-extend bit 15 = 1).
+- *Q4 (Struct padding):* =x= at 0..1, =y= at 2, 1B pad at 3, =z= at 4..7, =w= at 8, 3B tail pad at 9..11 -> *12 bytes*.
+- *Q5 (Memory access count):* ~10 * 6 + 1 = 61~ instruction fetches and ~10 * 2 = 20~ data accesses (=81= total).
+#+END_SOLUTION
 
 * Common traps
 
@@ -499,7 +509,7 @@ Watch pseudo-instructions if an exam question includes setup code before the loo
 - *Using =lb= for unsigned bytes or ASCII probes:* any byte >= =0x80= sign-extends to negative under =lb=; use =lbu= for raw bytes.
 - *Forgetting tail padding on C structs:* =sizeof(struct)= must be a multiple of the largest member alignment so array elements stay aligned.
 - *Reversing bits inside a byte for endianness:* endianness reorders *bytes* across addresses, never the 8 bits inside a byte.
-- *Advancing string pointers by 4:* =.asciiz= strings use =lbu=/=sb= with stride =+1=, never =+4=.
+- *Advancing string pointers by 4:* =.asciiz= strings use =lbu= / =sb= with stride =+1=, never =+4=.
 
 * Sources
 

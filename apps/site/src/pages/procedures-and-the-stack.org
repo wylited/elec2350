@@ -66,7 +66,7 @@ Every non-trivial MIPS procedure splits into three phases:
 
 Most textbook MIPS functions allocate a single fixed-size frame in the prologue and release it in the epilogue. Because =$sp= never moves during the body of a fixed-size frame, constant offsets from =$sp= reach every saved register and local variable without touching =$fp=.
 
-When a procedure changes =$sp= dynamically mid-body (for example, pushing extra arguments for a nested call or allocating a variable-sized local buffer), =$sp=-relative offsets shift after every adjustment. Setting the *frame pointer* =$fp= once in the prologue anchors a fixed reference address inside the activation record:
+When a procedure changes =$sp= dynamically mid-body (for example, pushing extra arguments for a nested call or allocating a variable-sized local buffer), ~$sp=-relative offsets shift after every adjustment. Setting the *frame pointer* =$fp~ once in the prologue anchors a fixed reference address inside the activation record:
 
 - Save the caller's =$fp= on the stack alongside =$ra=.
 - Set =$fp= to the top word of the new frame (or to the caller's entry =$sp=).
@@ -462,8 +462,10 @@ Call tree for fib(4) (9 total calls, peak stack depth = 4 frames):
     fib(1)  fib(0)
 #+END_SRC
 
-Run =recursive-fib= below to compute =fib(6) = 8= and =fib(7) = 13=.
+Run =recursive-fib= below to compute ~fib(6) = 8~ and ~fib(7) = 13~.
 
+#+EXERCISE: Verify recursive Fibonacci stack frames
+#+CHECK: 8 13
 #+NAME: recursive-fib
 #+BEGIN_SRC mips
 .text
@@ -538,7 +540,7 @@ int fact_tail(int n, int acc) {
 
 Because nothing runs after the recursive call, we do not need to save =$ra= or =$a0=, and we do not need =jal=. Instead, we overwrite =$a0= and =$a1= in place and jump back to =fact_tail= with =j fact_tail=. The compiler has turned recursion into an ~O(1)~-space loop that never touches =$sp=.
 
-| Version              | Stack bytes for =n = 5= | Asymptotic stack space | Return instruction |
+| Version              | Stack bytes for ~n = 5~ | Asymptotic stack space | Return instruction |
 |----------------------+-------------------------+------------------------+--------------------|
 | Recursive =fact=     | 48 bytes (6 frames)     | ~O(n)~                 | =jr $ra= per frame |
 | Tail =fact_tail=     | 0 bytes (0 frames)      | ~O(1)~                 | Single =jr $ra=    |
@@ -579,11 +581,19 @@ tail_step:
 
 * Drill
 
-- *Q1 (Minimum frame size):* A non-leaf procedure modifies =$s0=, =$s1=, =$t0=, =$t1=, and calls one helper. What is the minimum stack frame size in bytes? *Answer:* 12 bytes (4 bytes each for =$ra=, =$s0=, and =$s1=; =$t0= and =$t1= are caller-saved).
-- *Q2 (Peak stack depth):* Starting at =$sp = 0x7fffeffc=, what is the lowest =$sp= reached during =fib(5)= with a 12-byte frame? *Answer:* peak recursion depth is 5 frames (=fib(5) -> fib(4) -> fib(3) -> fib(2) -> fib(1)=), so =0x7fffeffc - 5 * 12 = 0x7fffeffc - 0x3C = 0x7fffefc0=.
-- *Q3 (Six arguments):* A caller pushes =a4= at =0($sp)= and =a5= at =4($sp)= before =jal foo=. Inside =foo=, the prologue runs =addi $sp, $sp, -16=. At what =$sp=-relative offsets does =foo= read =a4= and =a5=? *Answer:* =16($sp)= and =20($sp)=.
-- *Q4 (Return-address bug):* What happens if a non-leaf function forgets =lw $ra, 8($sp)= before =jr $ra=? *Answer:* =$ra= still points right after the internal =jal=, creating an infinite loop inside the function.
-- *Q5 (Tail recursion):* Why does =fact_tail= use =j fact_tail= instead of =jal fact_tail=? *Answer:* =jal= would overwrite =$ra= with the loop address and lose the original caller's return address; =j= preserves =$ra= and reuses the stack frame in =O(1)= space.
+- *Q1 (Minimum frame size):* A non-leaf procedure modifies =$s0=, =$s1=, =$t0=, =$t1=, and calls one helper. What is the minimum stack frame size in bytes?
+- *Q2 (Peak stack depth):* Starting at ~$sp = 0x7fffeffc~, what is the lowest =$sp= reached during =fib(5)= with a 12-byte frame?
+- *Q3 (Six arguments):* A caller pushes =a4= at =0($sp)= and =a5= at =4($sp)= before =jal foo=. Inside =foo=, the prologue runs =addi $sp, $sp, -16=. At what ~$sp=-relative offsets does =foo~ read =a4= and =a5=?
+- *Q4 (Return-address bug):* What happens if a non-leaf function forgets =lw $ra, 8($sp)= before =jr $ra=?
+- *Q5 (Tail recursion):* Why does =fact_tail= use =j fact_tail= instead of =jal fact_tail=?
+
+#+BEGIN_SOLUTION
+- *Q1 (Minimum frame size):* 12 bytes (4 bytes each for =$ra=, =$s0=, and =$s1=; =$t0= and =$t1= are caller-saved).
+- *Q2 (Peak stack depth):* peak recursion depth is 5 frames (=fib(5) -> fib(4) -> fib(3) -> fib(2) -> fib(1)=), so ~0x7fffeffc - 5 * 12 = 0x7fffeffc - 0x3C = 0x7fffefc0~.
+- *Q3 (Six arguments):* =16($sp)= and =20($sp)=.
+- *Q4 (Return-address bug):* =$ra= still points right after the internal =jal=, creating an infinite loop inside the function.
+- *Q5 (Tail recursion):* =jal= would overwrite =$ra= with the loop address and lose the original caller's return address; =j= preserves =$ra= and reuses the stack frame in =O(1)= space.
+#+END_SOLUTION
 
 * Common traps
 

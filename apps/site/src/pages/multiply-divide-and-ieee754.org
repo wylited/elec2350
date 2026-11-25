@@ -7,7 +7,7 @@ Addition and subtraction finish in a single ALU pass, so a 32-bit processor comp
 
 ** Paper-and-pencil binary multiply
 
-Multiplying an =N=-bit multiplicand by an =M=-bit multiplier produces a product up to ~N + M~ bits wide. For 32-bit MIPS operands, the full product requires 64 bits. In binary, each multiplier bit is either =0= or =1=, so every partial product is either zero or a left-shifted copy of the multiplicand. Summing those shifted copies yields the final product.
+Multiplying an ~N=-bit multiplicand by an =M=-bit multiplier produces a product up to NOT N + MNOT  bits wide. For 32-bit MIPS operands, the full product requires 64 bits. In binary, each multiplier bit is either =0~ or =1=, so every partial product is either zero or a left-shifted copy of the multiplicand. Summing those shifted copies yields the final product.
 
 Because hardware adders operate on two operands at a time rather than summing 32 rows simultaneously, a sequential multiplier accumulates partial products into a running Product register across 32 clock cycles.
 
@@ -482,12 +482,21 @@ Characters are stored as integer code points in memory. *ASCII* uses 7 bits (sto
 
 * Drill
 
-- Trace the refined 4-bit unsigned multiplier on ~5 * 3 = 15~ (=0101 * 0011=). What is the 8-bit Product register after iteration 2? Answer: init =0000_0011=; iter 1 (~LSB=1~) add =0101= -> =0101_0011=, shift -> =0010_1001=; iter 2 (~LSB=1~) add =0101= -> =0111_1001=, shift -> =0011_1100=.
-- For =-17 / 5= in MIPS =div=, what values land in =LO= and =HI=? Answer: ~LO = -3~ (quotient truncated toward zero) and ~HI = -2~ (remainder matches dividend sign, checking ~-3 * 5 + (-2) = -17~).
-- Encode =-13.75= as an IEEE 754 single-precision hex word. Answer: ~13.75 = 1101.11_2 = 1.10111_2 * 2^3~, ~S = 1~, ~E = 127 + 3 = 130 = 10000010_2~, ~F = 1011100...0_2~ -> =0xC15C0000=.
-- Decode IEEE 754 single =0x40A80000=. Answer: ~S = 0~, ~E = 129 (e = +2)~, ~F = 0101_2 = 0.3125~ -> ~1.3125 * 4 = 5.25=.
-- Classify =0x7F800000=, =0xFF800001=, and =0x00000001= in IEEE 754 single precision. Answer: =+Inf= (~E=255, F=0~), =NaN= (~E=255, F!=0~), and smallest positive subnormal ~2^-149~ (~E=0, F=1~).
-- What is ~ULP(x)~ for single-precision =x = 12.0=? Answer: ~12.0 = 1.5 * 2^3~ (~e = 3~), so ~ULP(12.0) = 2^(3 - 23) = 2^-20~.
+- Trace the refined 4-bit unsigned multiplier on ~5 * 3 = 15~ (=0101 * 0011=). What is the 8-bit Product register after iteration 2?
+- For =-17 / 5= in MIPS =div=, what values land in =LO= and =HI=?
+- Encode =-13.75= as an IEEE 754 single-precision hex word.
+- Decode IEEE 754 single =0x40A80000=.
+- Classify =0x7F800000=, =0xFF800001=, and =0x00000001= in IEEE 754 single precision.
+- What is ~ULP(x)~ for single-precision ~x = 12.0~?
+
+#+BEGIN_SOLUTION
+- *Q1:* init =0000_0011=; iter 1 (~LSB=1~) add =0101= -> =0101_0011=, shift -> =0010_1001=; iter 2 (~LSB=1~) add =0101= -> =0111_1001=, shift -> =0011_1100=.
+- *Q2:* ~LO = -3~ (quotient truncated toward zero) and ~HI = -2~ (remainder matches dividend sign, checking ~-3 * 5 + (-2) = -17~).
+- *Q3:* ~13.75 = 1101.11_2 = 1.10111_2 * 2^3~, ~S = 1~, ~E = 127 + 3 = 130 = 10000010_2~, ~F = 1011100...0_2~ -> =0xC15C0000=.
+- *Q4:* ~S = 0~, ~E = 129 (e = +2)~, ~F = 0101_2 = 0.3125~ -> ~1.3125 * 4 = 5.25~.
+- *Q5:* =+Inf= (~E=255, F=0~), =NaN= (~E=255, F!=0~), and smallest positive subnormal ~2^-149~ (~E=0, F=1~).
+- *Q6:* ~12.0 = 1.5 * 2^3~ (~e = 3~), so ~ULP(12.0) = 2^(3 - 23) = 2^-20~.
+#+END_SOLUTION
 
 * Common traps
 

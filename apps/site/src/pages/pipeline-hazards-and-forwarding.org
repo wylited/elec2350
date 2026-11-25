@@ -185,12 +185,12 @@ stalls:
 
 | Inst | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 |
 |------+----+----+----+----+----+----+----+----+----+-----+-----|
-| I1 lw $t0 | IF | ID | EX | MEM | WB | | | | | | |
-| I2 sub $t1 | | IF | ID | * | EX | MEM | WB | | | | |
-| I3 add $t0 | | | IF | IF | ID | EX | MEM | WB | | | |
-| I4 add $t2 | | | | | IF | ID | EX | MEM | WB | | |
-| I5 sub $t3 | | | | | | IF | ID | EX | MEM | WB | |
-| I6 sw $s7 | | | | | | | IF | ID | EX | MEM | WB |
+| I1 lw $t0 | IF | ID | EX | MEM | WB |  |  |  |  |  |  |
+| I2 sub $t1 |  | IF | ID | * | EX | MEM | WB |  |  |  |  |
+| I3 add $t0 |  |  | IF | IF | ID | EX | MEM | WB |  |  |  |
+| I4 add $t2 |  |  |  |  | IF | ID | EX | MEM | WB |  |  |
+| I5 sub $t3 |  |  |  |  |  | IF | ID | EX | MEM | WB |  |
+| I6 sw $s7 |  |  |  |  |  |  | IF | ID | EX | MEM | WB |
 
 All 6 instructions finish in *11 cycles*
 (~5 + (6 - 1) + 1 = 11~), giving ~CPI = 11 / 6 = 1.83~. In
@@ -243,6 +243,8 @@ initialized =.data= arrays and prints =$t1=, =$t0=, =$t2=, the
 byte offset of =$t3=, and the word written by
 =sw $s7, 80($t3)=.
 
+#+EXERCISE: Verify HW2 Q2 6-instruction hazard sequence
+#+CHECK: 42 65 50 4 999
 #+NAME: hw2-q2-sequence
 #+BEGIN_SRC mips
 .data
@@ -412,7 +414,7 @@ and a 1-cycle penalty,
 To keep *precise exceptions* (overflow in =EX=, bad opcode in
 =ID=), hardware saves the faulting PC in =EPC=, records the
 cause in =Cause=, flushes the faulting instruction and all
-younger stages, lets older instructions in =MEM=/=WB= finish,
+younger stages, lets older instructions in =MEM= / =WB= finish,
 and jumps to =0x80000180=.
 
 * DrMIPS Lab 4 pipeline variants
@@ -422,40 +424,29 @@ CPUs:
 
 | DrMIPS configuration file | Hardware | Behavior on RAW hazards |
 |---------------------------+----------+-------------------------|
-| =pipeline-no-hazard-detection.cpu= | No HDU, no fwd | Silent bug (~$a0 = 0~ vs =16=); needs 3 =nop=s |
+| =pipeline-no-hazard-detection.cpu= | No HDU, no fwd | Silent bug (~$a0 = 0~ vs =16=); needs 3 =nop= instructions |
 | =pipeline-hazard-detection-no-forwarding.cpu= | HDU only | Correct; 2 stall cycles per RAW |
 | =pipeline.cpu= | Full fwd + HDU | Correct; 0 ALU-ALU stalls, 1 load-use |
 
 * Drill
 
-- In =add $1, $2, $3= then =sub $4, $1, $5=, what are
-  =ForwardA= and =ForwardB= when =sub= is in =EX=? *Answer:*
-  ~ForwardA = 10~ (=EX/MEM -> EX=), ~ForwardB = 00~ (=ID/EX=).
-- In =add $1, $1, $2=, =add $1, $1, $3=, =add $1, $1, $4=,
-  which stage forwards =$1= to the third =add=? *Answer:*
-  =EX/MEM= (=10=), because the =!(...)= guard blocks stale
-  =MEM/WB= (=01=).
-- How many stalls for =lw $t0, 0($s0)= then =beq $t0, $s1, L=
-  with branch-in-ID and full forwarding? *Answer:* 2 stalls
-  (=MEM/WB -> ID=).
-- With 25% =lw= (40% load-use) and 15% branches (20%
-  mispredict, 2-cycle penalty), find =CPI_eff=. *Answer:*
-  ~load_use = 0.10~, so
-  ~CPI_eff = 1 + 0.10 + (0.15 * 0.20 * 2) = 1.16~.
-- On a 5-iteration inner loop executed 100 times, compare
-  mispredictions of a 1-bit BHT versus a 2-bit BHT (steady
-  state). *Answer:* 1-bit mispredicts 2 per loop (200 total,
-  60% accuracy); 2-bit mispredicts 1 per loop on exit (100
-  total, 80% accuracy).
-- Why is moving =I3= (=add $t0, $s2, $s3=) into the load-use
-  slot of HW2 Q2 illegal, while moving =I5=
-  (=sub $t3, $s5, $s6=) is legal? *Answer:* =I3= overwrites
-  =$t0= before =I2= reads it (violating WAR), whereas =I5= has
-  no register overlap with =I1= or =I2=.
-- Without half-cycle RF or forwarding, how many =nop=s
-  separate =add $t0, $s1, $s2= and =sub $t1, $t0, $s3=?
-  *Answer:* 3 =nop=s (matching
-  =pipeline-no-hazard-detection.cpu=).
+- In =add $1, $2, $3= then =sub $4, $1, $5=, what are =ForwardA= and =ForwardB= when =sub= is in =EX=?
+- In =add $1, $1, $2=, =add $1, $1, $3=, =add $1, $1, $4=, which stage forwards =$1= to the third =add=?
+- How many stalls for =lw $t0, 0($s0)= then =beq $t0, $s1, L= with branch-in-ID and full forwarding?
+- With 25% =lw= (40% load-use) and 15% branches (20% mispredict, 2-cycle penalty), find =CPI_eff=.
+- On a 5-iteration inner loop executed 100 times, compare mispredictions of a 1-bit BHT versus a 2-bit BHT (steady state).
+- Why is moving =I3= (=add $t0, $s2, $s3=) into the load-use slot of HW2 Q2 illegal, while moving =I5= (=sub $t3, $s5, $s6=) is legal?
+- Without half-cycle RF or forwarding, how many =nop= instructions separate =add $t0, $s1, $s2= and =sub $t1, $t0, $s3=?
+
+#+BEGIN_SOLUTION
+- *Q1:* ~ForwardA = 10~ (=EX/MEM -> EX=), ~ForwardB = 00~ (=ID/EX=).
+- *Q2:* =EX/MEM= (=10=), because the =!(...)= guard blocks stale =MEM/WB= (=01=).
+- *Q3:* 2 stalls (=MEM/WB -> ID=).
+- *Q4:* ~load_use = 0.10~, so ~CPI_eff = 1 + 0.10 + (0.15 * 0.20 * 2) = 1.16~.
+- *Q5:* 1-bit mispredicts 2 per loop (200 total, 60% accuracy); 2-bit mispredicts 1 per loop on exit (100 total, 80% accuracy).
+- *Q6:* =I3= overwrites =$t0= before =I2= reads it (violating WAR), whereas =I5= has no register overlap with =I1= or =I2=.
+- *Q7:* 3 =nop= instructions (matching =pipeline-no-hazard-detection.cpu=).
+#+END_SOLUTION
 
 * Common traps
 
@@ -464,7 +455,7 @@ CPUs:
   bypass.
 - Omitting ~RegisterRd != 0~ or ~RegWrite == 1~ from
   Forwarding Unit equations, corrupting =$zero= or falsely
-  matching =sw=/=beq= bits.
+  matching =sw= / =beq= bits.
 - Forgetting double-data-hazard priority in the =MEM/WB=
   equation, forwarding a stale register value instead of
   =EX/MEM=.

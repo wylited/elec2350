@@ -67,7 +67,7 @@ Any truth table has two canonical forms before minimization:
 
 A K-map orders cells in *Gray code* (=00, 01, 11, 10=) so adjacent
 cells—including wrap-around edges—differ in one variable. Grouping
-adjacent =1=s in power-of-2 rectangles eliminates changing variables.
+adjacent =1= bits in power-of-2 rectangles eliminates changing variables.
 
 The 3-variable majority function =D(A, B, C)= outputs =1= when at least
 two inputs are =1= (minterms =m3, m5, m6, m7=):
@@ -77,7 +77,7 @@ two inputs are =1= (minterms =m3, m5, m6, m7=):
 | =0= | 0 | 0 | 1 | 0 |
 | =1= | 0 | 1 | 1 | 1 |
 
-Three overlapping 2-cell groups cover all four =1=s:
+Three overlapping 2-cell groups cover all four =1= bits:
 
 - Cells =011, 111= hold =B= and =C= at =1= -> =BC=.
 - Cells =101, 111= hold =A= and =C= at =1= -> =AC=.
@@ -90,7 +90,7 @@ Minimal SOP: =D= equals =AB + AC + BC=, the Full Adder carry-out.
 Mark impossible inputs or ignored outputs with =X= (don't-care). Absorb
 an =X= into a group when it doubles the group size; omit it otherwise.
 
-Minimize =F(A, B, C, D)= with =1=s at =m0, m2, m5, m7, m8, m10= and
+Minimize =F(A, B, C, D)= with =1= bits at =m0, m2, m5, m7, m8, m10= and
 don't-cares =X= at =m13, m15=, using Gray code on both axes:
 
 | =AB \ CD= | =00= | =01= | =11= | =10= |
@@ -204,7 +204,7 @@ MUX selected by 2-bit =Operation=. =B_invert= feeds =~B_i= (with
 
 Three additions complete the 32-bit MIPS ALU:
 
-- *NOR:* adding =A_invert= before AND gives =~A * ~B = ~(A + B)= by De
+- *NOR:* adding =A_invert= before AND gives ~NOT A * NOT B = NOT (A + B)~ by De
   Morgan's Law (control =1100=).
 - *SLT:* slice 31 routes the signed subtraction sign bit (=Set=) to
   slice 0 =Less=, while slices 1..31 tie =Less= to =0=.
@@ -290,7 +290,7 @@ and feedback races.
 
 | Element | Trigger | Behavior | MIPS role |
 |---------+---------+----------+-----------|
-| NOR S-R latch | Unclocked | =S= sets, =R= resets, =S,R=1= forbidden | Bistable cell |
+| NOR S-R latch | Unclocked | =S= sets, =R= resets, ~S,R=1~ forbidden | Bistable cell |
 | Gated D latch | Level (=WE=) | Transparent while =WE= high | FF half |
 | Master-Slave D FF | Clock edge | Samples =D= on clock edge | PC, RegFile, regs |
 
@@ -377,8 +377,8 @@ Six parameters govern every register-to-register path:
 
 | Check | Inequality | Fix for violation |
 |-------+------------+-------------------|
-| Setup | =T_clk >= t_cq + t_pd_max + t_setup + t_skew= | Slow clock or pipeline |
-| Hold | =t_cq + t_cd_min >= t_hold + t_skew= | Add fast-path buffers |
+| Setup | ~T_clk >= t_cq + t_pd_max + t_setup + t_skew~ | Slow clock or pipeline |
+| Hold | ~t_cq + t_cd_min >= t_hold + t_skew~ | Add fast-path buffers |
 
 Because =T_clk= never enters the hold check, slowing the clock fixes
 setup violations but *never* fixes hold violations.
@@ -390,9 +390,9 @@ Suppose =t_cq= is =30 ps=, =t_pd_max= is =200 ps=, =t_cd_min= is
 
 - *Zero skew (=t_skew= at =0 ps=):* =T_clk_min= is =30 + 200 + 20=,
   giving =250 ps= and =f_max= at =4.00 GHz=. Hold check: =30 + 25= is
-  =55 ps >= 40 ps= (passes with =15 ps= margin).
+  ~55 ps >= 40 ps~ (passes with =15 ps= margin).
 - *With =t_skew= at =20 ps=:* =T_clk_min= rises to =270 ps=, dropping
-  =f_max= to =3.70 GHz=. Hold check: =30 + 25 = 55 ps < 40 + 20 = 60 ps=
+  =f_max= to =3.70 GHz=. Hold check: ~30 + 25 = 55 ps < 40 + 20 = 60 ps~
   (*fails* hold by =5 ps=). Add at least =5 ps= of buffer delay on the
   fast path or cut clock skew.
 
@@ -426,36 +426,31 @@ control vector per state:
 
 | Stage | Key Moore control signals |
 |-------+---------------------------|
-| IF | =MemRead=, =IRWrite=, =PCWrite=, =ALUSrcA=0=, =ALUSrcB=01= |
-| ID | =ALUSrcA=0=, =ALUSrcB=11= (branch target) |
-| EX | =ALUSrcA=1=, =ALUOp= by opcode |
-| MEM | =MemRead= (=lw=) or =MemWrite= (=sw=), =IorD=1= |
+| IF | =MemRead=, =IRWrite=, =PCWrite=, ~ALUSrcA=0~, ~ALUSrcB=01~ |
+| ID | ~ALUSrcA=0~, ~ALUSrcB=11~ (branch target) |
+| EX | ~ALUSrcA=1~, =ALUOp= by opcode |
+| MEM | =MemRead= (=lw=) or =MemWrite= (=sw=), ~IorD=1~ |
 | WB | =RegWrite=, =MemtoReg= and =RegDst= by opcode |
 
 * Drill
 
 Solve each problem under timed conditions before checking the answer.
 
-- *Q1 (De Morgan's Law):* Simplify =~(A + B * ~C)=. Answer:
-  =~A * ~(B * ~C)= reduces to =~A * (~B + C)=.
-- *Q2 (4-var K-map with don't-cares):* Minimize =F(A, B, C, D)= with
-  =1=s at =m0, m2, m8, m10= and =X= at =m4, m6, m12, m14=. Answer: all
-  eight even minterms form one 8-cell group where =D= is =0=, so =F=
-  equals =~D=.
-- *Q3 (CLA carries):* Given =A_1 A_0= as =11=, =B_1 B_0= as =01=, and
-  =C_0= as =0=, find =C_1, C_2=. Answer: =G_0=1, P_0=1, G_1=0, P_1=1=;
-  =C_1= gives =1 + 1*0= (=1=) and =C_2= gives =0 + 1*1 + 1*1*0= (=1=).
-- *Q4 (Timing with skew):* Given =t_cq= =40 ps=, =t_pd_max= =310 ps=,
-  =t_cd_min= =25 ps=, =t_setup= =50 ps=, =t_hold= =60 ps=, =t_skew=
-  =10 ps=, find =f_max= and check hold. Answer: =T_clk_min= is =410 ps=
-  (=f_max= is =2.44 GHz=); hold =40 + 25 = 65 ps < 70 ps= (*fails* by
-  =5 ps=).
-- *Q5 (MIPS ALU and branches):* Which 4-bit ALU control runs =beq=, and
-  what output drives the branch. Answer: =0110= (=SUB=); the =Zero=
-  flag (=1= when =A - B= is =0=).
-- *Q6 (Moore vs Mealy):* Why does Moore lag Mealy by one cycle on input
-  changes. Answer: Moore outputs depend only on the State Register, so
-  inputs must latch into the next state on a clock edge first.
+- *Q1 (De Morgan's Law):* Simplify =~(A + B * ~C)=.
+- *Q2 (4-var K-map with don't-cares):* Minimize =F(A, B, C, D)= with =1= bits at =m0, m2, m8, m10= and =X= at =m4, m6, m12, m14=.
+- *Q3 (CLA carries):* Given =A_1 A_0= as =11=, =B_1 B_0= as =01=, and =C_0= as =0=, find =C_1, C_2=.
+- *Q4 (Timing with skew):* Given =t_cq= =40 ps=, =t_pd_max= =310 ps=, =t_cd_min= =25 ps=, =t_setup= =50 ps=, =t_hold= =60 ps=, =t_skew= =10 ps=, find =f_max= and check hold.
+- *Q5 (MIPS ALU and branches):* Which 4-bit ALU control runs =beq=, and what output drives the branch.
+- *Q6 (Moore vs Mealy):* Why does Moore lag Mealy by one cycle on input changes.
+
+#+BEGIN_SOLUTION
+- *Q1 (De Morgan's Law):* =~A * ~(B * ~C)= reduces to =~A * (~B + C)=.
+- *Q2 (4-var K-map with don't-cares):* all eight even minterms form one 8-cell group where =D= is =0=, so =F= equals =~D=.
+- *Q3 (CLA carries):* ~G_0=1, P_0=1, G_1=0, P_1=1~; =C_1= gives =1 + 1*0= (=1=) and =C_2= gives =0 + 1*1 + 1*1*0= (=1=).
+- *Q4 (Timing with skew):* =T_clk_min= is =410 ps= (=f_max= is =2.44 GHz=); hold ~40 + 25 = 65 ps < 70 ps~ (*fails* by =5 ps=).
+- *Q5 (MIPS ALU and branches):* =0110= (=SUB=); the =Zero= flag (=1= when =A - B= is =0=).
+- *Q6 (Moore vs Mealy):* Moore outputs depend only on the State Register, so inputs must latch into the next state on a clock edge first.
+#+END_SOLUTION
 
 * Common traps
 

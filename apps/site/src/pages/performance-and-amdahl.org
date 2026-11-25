@@ -12,14 +12,14 @@ Computer architects separate performance into two distinct quantities:
 
 Replacing a processor with a faster core improves both response time and throughput. Adding more cores improves throughput across independent jobs, but leaves single-thread response time unchanged unless software is parallelized across cores.
 
-For a single program, performance is the reciprocal of execution time: =Perf_X = 1 / Time_X=. Comparing machine X against machine Y defines *relative performance*:
+For a single program, performance is the reciprocal of execution time: ~Perf_X = 1 / Time_X~. Comparing machine X against machine Y defines *relative performance*:
 
 #+NAME: relative-perf-def
 #+BEGIN_SRC text
 Perf_X / Perf_Y = Time_Y / Time_X = n
 #+END_SRC
 
-Read exam wording with care. Stating that "X is 1.5x faster than Y" means =Time_Y / Time_X = 1.5=, so =Time_X = Time_Y / 1.5= (a 33.3% reduction in time, not 1.5x less time). Conversely, a 40% reduction in execution time sets =Time_X = 0.6 * Time_Y=, giving a speedup of =1 / 0.6 = 1.67x=.
+Read exam wording with care. Stating that "X is 1.5x faster than Y" means ~Time_Y / Time_X = 1.5~, so ~Time_X = Time_Y / 1.5~ (a 33.3% reduction in time, not 1.5x less time). Conversely, a 40% reduction in execution time sets ~Time_X = 0.6 * Time_Y~, giving a speedup of ~1 / 0.6 = 1.67x~.
 
 When timing a program on a real operating system, three nested clocks apply:
 
@@ -27,11 +27,11 @@ When timing a program on a real operating system, three nested clocks apply:
 - *CPU time:* time the processor spends actively computing for the program, divided into user CPU time and system (OS kernel) CPU time.
 - *User CPU time:* time spent executing instructions inside the program itself.
 
-These three clocks always satisfy =Elapsed time >= CPU time (user + system) >= User CPU time=. ELEC2350 performance formulas target CPU time unless a problem states otherwise.
+These three clocks always satisfy ~Elapsed time >= CPU time (user + system) >= User CPU time~. ELEC2350 performance formulas target CPU time unless a problem states otherwise.
 
 * The Iron Law of CPU Performance
 
-A synchronous processor steps on a periodic clock with cycle period =T_clk= (seconds per cycle) and frequency =f_clk = 1 / T_clk= (cycles per second, in Hz). Running a program executes =IC= dynamic instructions (instruction count) at an average cost of =CPI= clock cycles per instruction. Multiplying these three factors yields the *Iron Law of CPU Performance*:
+A synchronous processor steps on a periodic clock with cycle period =T_clk= (seconds per cycle) and frequency ~f_clk = 1 / T_clk~ (cycles per second, in Hz). Running a program executes =IC= dynamic instructions (instruction count) at an average cost of =CPI= clock cycles per instruction. Multiplying these three factors yields the *Iron Law of CPU Performance*:
 
 #+NAME: iron-law
 #+BEGIN_SRC text
@@ -59,19 +59,19 @@ Note two frequent exam distinctions in this matrix. A *compiler* controls both =
 
 *Example 1 (L5, changing clock rate and cycle count):* Program P runs in =10 s= on Computer A at =4 GHz=. Computer B runs at =8 GHz= and requires =1.2x= as many clock cycles for P. Find Computer B's execution time and speedup.
 
-- Compute Computer A's total cycles: =Cycles_A = 10 s * 4 GHz = 40 * 10^9 cycles=.
-- Scale cycles for Computer B: =Cycles_B = 1.2 * 40 * 10^9 = 48 * 10^9 cycles=.
-- Divide by Computer B's clock rate: =T_B = (48 * 10^9) / (8 * 10^9) = 10 * (4 / 8) * 1.2 = 6 s=.
-- Compute relative speedup: =T_A / T_B = 10 / 6 = 1.67x= faster.
+- Compute Computer A's total cycles: ~Cycles_A = 10 s * 4 GHz = 40 * 10^9 cycles~.
+- Scale cycles for Computer B: ~Cycles_B = 1.2 * 40 * 10^9 = 48 * 10^9 cycles~.
+- Divide by Computer B's clock rate: ~T_B = (48 * 10^9) / (8 * 10^9) = 10 * (4 / 8) * 1.2 = 6 s~.
+- Compute relative speedup: ~T_A / T_B = 10 / 6 = 1.67x~ faster.
 
-*Example 2 (L5, same ISA, different microarchitectures):* Computers A and B implement the same ISA (=IC_A = IC_B = IC=). Computer A has =T_c = 250 ps= and =CPI = 2.0=. Computer B has =T_c = 500 ps= and =CPI = 1.2=. Determine which computer is faster and by what factor.
+*Example 2 (L5, same ISA, different microarchitectures):* Computers A and B implement the same ISA (~IC_A = IC_B = IC~). Computer A has ~T_c = 250 ps~ and ~CPI = 2.0~. Computer B has ~T_c = 500 ps~ and ~CPI = 1.2~. Determine which computer is faster and by what factor.
 
-- Express both runtimes using =IC=: =Time_A = IC * 2.0 * 250 ps = 500 * IC ps=; =Time_B = IC * 1.2 * 500 ps = 600 * IC ps=.
-- Cancel =IC=: =Time_B / Time_A = 600 / 500 = 1.2x=. Computer A is =1.2x= faster despite its higher CPI.
+- Express both runtimes using =IC=: ~Time_A = IC * 2.0 * 250 ps = 500 * IC ps~; ~Time_B = IC * 1.2 * 500 ps = 600 * IC ps~.
+- Cancel =IC=: ~Time_B / Time_A = 600 / 500 = 1.2x~. Computer A is =1.2x= faster despite its higher CPI.
 
 * Weighted average CPI and dynamic memory accesses
 
-Different instruction classes take different numbers of cycles. Given classes =i = 1..n= with dynamic count =IC_i=, frequency share =P_i = IC_i / IC=, and per-class cost =CPI_i=, overall average CPI is the weighted sum:
+Different instruction classes take different numbers of cycles. Given classes ~i = 1..n~ with dynamic count =IC_i=, frequency share ~P_i = IC_i / IC~, and per-class cost =CPI_i=, overall average CPI is the weighted sum:
 
 #+NAME: weighted-cpi
 #+BEGIN_SRC text
@@ -81,25 +81,25 @@ CPI          = Total Cycles / IC = sum(P_i * CPI_i)
 
 ** Worked example: two compiler sequences (L5 p18)
 
-An ISA has three instruction classes with =CPI_A = 1=, =CPI_B = 2=, and =CPI_C = 3=. A compiler can emit two alternative sequences for the same statement:
+An ISA has three instruction classes with ~CPI_A = 1~, ~CPI_B = 2~, and ~CPI_C = 3~. A compiler can emit two alternative sequences for the same statement:
 
 | Sequence | Class A (1 cyc) | Class B (2 cyc) | Class C (3 cyc) | Total IC | Total Cycles | Average CPI |
 |----------+-----------------+-----------------+-----------------+----------+--------------+-------------|
 | Seq 1 | 2 | 1 | 2 | 5 | 10 | 2.0 |
 | Seq 2 | 4 | 1 | 1 | 6 | 9 | 1.5 |
 
-- Seq 1 takes =2 * 1 + 1 * 2 + 2 * 3 = 10= cycles across =5= instructions (=CPI = 2.0=).
-- Seq 2 takes =4 * 1 + 1 * 2 + 1 * 3 = 9= cycles across =6= instructions (=CPI = 1.5=).
+- Seq 1 takes ~2 * 1 + 1 * 2 + 2 * 3 = 10~ cycles across =5= instructions (~CPI = 2.0~).
+- Seq 2 takes ~4 * 1 + 1 * 2 + 1 * 3 = 9~ cycles across =6= instructions (~CPI = 1.5~).
 
-On the same clock, Seq 2 runs =10 / 9 = 1.11x= faster even though it executes *more* instructions.
+On the same clock, Seq 2 runs ~10 / 9 = 1.11x~ faster even though it executes *more* instructions.
 
 ** Worked example: speeding up loads (L5 p19)
 
-A workload consists of 50% ALU instructions (=CPI = 1=), 20% loads (=CPI = 5=), 10% stores (=CPI = 3=), and 20% branches (=CPI = 2=). A hardware change reduces load CPI from =5= to =2= while keeping =IC= and =f_clk= constant.
+A workload consists of 50% ALU instructions (~CPI = 1~), 20% loads (~CPI = 5~), 10% stores (~CPI = 3~), and 20% branches (~CPI = 2~). A hardware change reduces load CPI from =5= to =2= while keeping =IC= and =f_clk= constant.
 
-- Original CPI: =0.50 * 1 + 0.20 * 5 + 0.10 * 3 + 0.20 * 2 = 0.5 + 1.0 + 0.3 + 0.4 = 2.2=.
-- New CPI: =0.50 * 1 + 0.20 * 2 + 0.10 * 3 + 0.20 * 2 = 0.5 + 0.4 + 0.3 + 0.4 = 1.6=.
-- Overall speedup: =2.2 / 1.6 = 1.375x=.
+- Original CPI: ~0.50 * 1 + 0.20 * 5 + 0.10 * 3 + 0.20 * 2 = 0.5 + 1.0 + 0.3 + 0.4 = 2.2~.
+- New CPI: ~0.50 * 1 + 0.20 * 2 + 0.10 * 3 + 0.20 * 2 = 0.5 + 0.4 + 0.3 + 0.4 = 1.6~.
+- Overall speedup: ~2.2 / 1.6 = 1.375x~.
 
 ** HW1 Q8: dynamic memory access counting
 
@@ -109,7 +109,7 @@ HW1 Q8 and finals frequently ask how many total memory accesses a MIPS loop perf
 - Every dynamic =lw= or =sw= executed performs *1 additional data-memory access*.
 - Multiply per-iteration counts by the exact loop trip count =N=, then add one-time setup and epilogue instructions outside the loop.
 
-Consider a loop summing an array of =N = 100= words, preceded by two setup instructions (=li $t0, 0= and =li $t1, 100=) and followed by one final store (=sw $t0, 0($s1)=):
+Consider a loop summing an array of ~N = 100~ words, preceded by two setup instructions (=li $t0, 0= and =li $t1, 100=) and followed by one final store (=sw $t0, 0($s1)=):
 
 | Program Region | Dynamic Instructions | Inst Fetches | Data Accesses | Total Mem Accesses |
 |----------------+----------------------+--------------+---------------+--------------------|
@@ -134,7 +134,7 @@ MIPS breaks down in three ways: it cannot compare across different ISAs, it vari
 
 ** Worked proof: higher MIPS yet slower (L5 p24)
 
-Take a =4 GHz= CPU with =CPI_A = 1=, =CPI_B = 2=, and =CPI_C = 3=. Two compilers compile the same program:
+Take a =4 GHz= CPU with ~CPI_A = 1~, ~CPI_B = 2~, and ~CPI_C = 3~. Two compilers compile the same program:
 
 | Compiler | Class A | Class B | Class C | Total IC | Total Cycles | ET at 4 GHz | MIPS |
 |----------+---------+---------+---------+----------+--------------+-------------+------|
@@ -176,14 +176,14 @@ The unaffected portion =(1 - f)= creates an immovable floor. This drives the cor
 
 ** Worked single-enhancement examples
 
-*Example 1 (L5 p20, multiply acceleration):* A program runs in =100 s=, with multiply taking =80 s= (=f = 0.80=) and all other work taking =20 s= (=1 - f = 0.20=).
+*Example 1 (L5 p20, multiply acceleration):* A program runs in =100 s=, with multiply taking =80 s= (~f = 0.80~) and all other work taking =20 s= (~1 - f = 0.20~).
 
-- To reach =4x= overall speedup (=T_improved = 25 s=), solve =25 = 80 / s + 20=, giving =80 / s = 5= and =s = 16=.
-- As =s -> inf=, runtime approaches =20 s=, capping overall speedup at =1 / 0.20 = 5x=.
+- To reach =4x= overall speedup (~T_improved = 25 s~), solve ~25 = 80 / s + 20~, giving ~80 / s = 5~ and ~s = 16~.
+- As =s -> inf=, runtime approaches =20 s=, capping overall speedup at ~1 / 0.20 = 5x~.
 
-*Example 2 (ExtraEx1, halving load/store time):* Memory instructions (=lw= and =sw=) consume =15%= of total execution time (=f = 0.15=). Halving their time (=s = 2=) gives:
+*Example 2 (ExtraEx1, halving load/store time):* Memory instructions (=lw= and =sw=) consume =15%= of total execution time (~f = 0.15~). Halving their time (~s = 2~) gives:
 
-- =Speedup = 1 / ((1 - 0.15) + 0.15 / 2) = 1 / (0.85 + 0.075) = 1 / 0.925 = 1.081x=.
+- ~Speedup = 1 / ((1 - 0.15) + 0.15 / 2) = 1 / (0.85 + 0.075) = 1 / 0.925 = 1.081x~.
 
 ** Two-enhancement Amdahl and the instruction-mix trap
 
@@ -194,13 +194,13 @@ When two disjoint components consume original time fractions =f1= and =f2= and a
 Speedup = 1 / ((1 - f1 - f2) + f1 / s1 + f2 / s2)
 #+END_SRC
 
-*Worked two-enhancement example:* Floating-point operations take =f1 = 0.40= of runtime (=s1 = 4=) and memory operations take =f2 = 0.30= of runtime (=s2 = 2=). The unaffected share is =1 - 0.40 - 0.30 = 0.30=, so =Speedup = 1 / (0.30 + 0.40 / 4 + 0.30 / 2) = 1 / (0.30 + 0.10 + 0.15) = 1 / 0.55 = 1.818x=.
+*Worked two-enhancement example:* Floating-point operations take ~f1 = 0.40~ of runtime (~s1 = 4~) and memory operations take ~f2 = 0.30~ of runtime (~s2 = 2~). The unaffected share is ~1 - 0.40 - 0.30 = 0.30~, so ~Speedup = 1 / (0.30 + 0.40 / 4 + 0.30 / 2) = 1 / (0.30 + 0.10 + 0.15) = 1 / 0.55 = 1.818x~.
 
-*The instruction-mix-to-time-fraction trap:* Amdahl's =f= is always a fraction of *execution time*, never a fraction of *instruction count*. Revisit L5 p19 where loads are =20%= of instructions at =CPI = 5= inside an overall =CPI_old = 2.2=, and loads speed up by =s = 5 / 2 = 2.5x=:
+*The instruction-mix-to-time-fraction trap:* Amdahl's =f= is always a fraction of *execution time*, never a fraction of *instruction count*. Revisit L5 p19 where loads are =20%= of instructions at ~CPI = 5~ inside an overall ~CPI_old = 2.2~, and loads speed up by ~s = 5 / 2 = 2.5x~:
 
-- Wrong shortcut (using instruction share =0.20=): =1 / (0.80 + 0.20 / 2.5) = 1.136x= (incorrect).
-- Correct conversion to time fraction: =f_time = (P_load * CPI_load) / CPI_old = (0.20 * 5) / 2.2 = 1.0 / 2.2 = 0.4545= (=45.45%= of total runtime).
-- Plugging =f_time = 1.0 / 2.2= into Amdahl's Law: =1 / ((1.2 / 2.2) + (1.0 / 2.2) / 2.5) = 1 / (1.6 / 2.2) = 2.2 / 1.6 = 1.375x=, matching the weighted-CPI answer identically.
+- Wrong shortcut (using instruction share =0.20=): ~1 / (0.80 + 0.20 / 2.5) = 1.136x~ (incorrect).
+- Correct conversion to time fraction: ~f_time = (P_load * CPI_load) / CPI_old = (0.20 * 5) / 2.2 = 1.0 / 2.2 = 0.4545~ (=45.45%= of total runtime).
+- Plugging ~f_time = 1.0 / 2.2~ into Amdahl's Law: ~1 / ((1.2 / 2.2) + (1.0 / 2.2) / 2.5) = 1 / (1.6 / 2.2) = 2.2 / 1.6 = 1.375x~, matching the weighted-CPI answer identically.
 
 * Benchmarks, power wall, and silicon cost
 
@@ -223,14 +223,14 @@ Under equal weights (AM, arithmetic mean), B wins (=7.0 s < 10.5 s=). Under work
 
 ** Reference-invariance proof for Geometric Mean
 
-Normalizing execution times (=Time_X / Time_ref=, smaller is faster) on the exact L5 p28 pair (=A = 1 s, 20 s=; =B = 10 s, 4 s=) proves why SPEC forbids arithmetic mean of ratios:
+Normalizing execution times (=Time_X / Time_ref=, smaller is faster) on the exact L5 p28 pair (~A = 1 s, 20 s~; ~B = 10 s, 4 s~) proves why SPEC forbids arithmetic mean of ratios:
 
 | Reference Machine | Normalized P1 (A vs B) | Normalized P2 (A vs B) | AM of Ratios (A vs B) | GM of Ratios (A vs B) |
 |-------------------+------------------------+------------------------+-----------------------+-----------------------|
 | Machine A | 1.00 vs 10.00 | 1.00 vs 0.20 | 1.00 vs 5.10 (A wins) | 1.000 vs 1.414 (A wins) |
 | Machine B | 0.10 vs 1.00 | 5.00 vs 1.00 | 2.55 vs 1.00 (B wins) | 0.707 vs 1.000 (A wins) |
 
-Switching the reference machine flips the *AM* winner from A (=1.00 < 5.10=) to B (=1.00 < 2.55=). Meanwhile, *GM* keeps A as the winner under both references, and the relative ratio =GM(B) / GM(A)= stays invariant: =1.414 / 1.000 = 1.000 / 0.707 = 1.414=.
+Switching the reference machine flips the *AM* winner from A (=1.00 < 5.10=) to B (=1.00 < 2.55=). Meanwhile, *GM* keeps A as the winner under both references, and the relative ratio =GM(B) / GM(A)= stays invariant: ~1.414 / 1.000 = 1.000 / 0.707 = 1.414~.
 
 ** The Power Wall and IC die cost
 
@@ -241,9 +241,9 @@ CMOS dynamic switching power follows:
 P_dynamic = C * V^2 * f
 #+END_SRC
 
-Here =C= is capacitive load, =V= is supply voltage, and =f= is clock frequency. In L5 p31, scaling =C= by =1.2x=, =V= by =0.9x=, and =f= by =1.2x= yields =P_new / P_old = 1.2 * 0.9^2 * 1.2 = 1.1664= (a 16.64% power increase). Once voltage hit physical leakage limits, frequency scaling stalled and architects moved to multicore parallelism.
+Here =C= is capacitive load, =V= is supply voltage, and =f= is clock frequency. In L5 p31, scaling =C= by =1.2x=, =V= by =0.9x=, and =f= by =1.2x= yields ~P_new / P_old = 1.2 * 0.9^2 * 1.2 = 1.1664~ (a 16.64% power increase). Once voltage hit physical leakage limits, frequency scaling stalled and architects moved to multicore parallelism.
 
-Die manufacturing cost equals =Cost_wafer / (Dies_per_wafer * Yield)=. Because =Dies_per_wafer= drops with die area and =Yield = 1 / (1 + Defects_per_area * Die_area / 2)^2= falls with the square of die area, oversized dies incur steep, nonlinear unit-cost penalties.
+Die manufacturing cost equals =Cost_wafer / (Dies_per_wafer * Yield)=. Because =Dies_per_wafer= drops with die area and ~Yield = 1 / (1 + Defects_per_area * Die_area / 2)^2~ falls with the square of die area, oversized dies incur steep, nonlinear unit-cost penalties.
 
 * Live verification: C calculator and MIPS instruction count
 
@@ -302,8 +302,10 @@ int main(void) {
 
 ** Observing dynamic IC directly in MIPS32
 
-This block multiplies =$s0 = 13= by =8= two ways: one left shift (=sll $t0, $s0, 3=), then an 8-iteration addition loop. Both compute =104=, but their dynamic instruction counts diverge sharply.
+This block multiplies ~$s0 = 13~ by =8= two ways: one left shift (=sll $t0, $s0, 3=), then an 8-iteration addition loop. Both compute =104=, but their dynamic instruction counts diverge sharply.
 
+#+EXERCISE: Verify shift vs loop dynamic instruction equivalence
+#+CHECK: 104 104
 #+NAME: ic-compare
 #+BEGIN_SRC mips
 .text
@@ -347,35 +349,35 @@ loop:
 Set a breakpoint on =sll $t0, $s0, 3= and a second breakpoint on =li $v0, 1= after the loop, then inspect the *Steps* counter:
 
 - Method 1 retires =1= dynamic instruction to compute =104=.
-- Method 2 retires =2= setup instructions plus =8 * 3 = 24= loop instructions, totaling =26= dynamic instructions despite occupying only 5 static lines in the Program Listing.
+- Method 2 retires =2= setup instructions plus ~8 * 3 = 24~ loop instructions, totaling =26= dynamic instructions despite occupying only 5 static lines in the Program Listing.
 
 * Drill
 
 - A CPU cuts execution time from =25 s= to =15 s=. Find both the percentage time reduction and the speedup factor =n=.
-- In ExtraEx1, change =f= from =0.15= to =0.60= with =s = 2=. Compute the new speedup and the asymptotic ceiling =1 / (1 - f)=.
-- A =3 GHz= CPU executes =IC = 10^9= instructions with 40% ALU (=CPI = 1=), 30% loads (=CPI = 4=), 10% stores (=CPI = 3=), and 20% branches (=CPI = 2=). Compute average CPI, total cycles, and CPU execution time.
+- In ExtraEx1, change =f= from =0.15= to =0.60= with ~s = 2~. Compute the new speedup and the asymptotic ceiling =1 / (1 - f)=.
+- A =3 GHz= CPU executes ~IC = 10^9~ instructions with 40% ALU (~CPI = 1~), 30% loads (~CPI = 4~), 10% stores (~CPI = 3~), and 20% branches (~CPI = 2~). Compute average CPI, total cycles, and CPU execution time.
 - In L5 p20 (=80 s= multiply out of =100 s=), explain why a =6x= overall speedup is impossible by accelerating multiply alone.
 - A process shrink scales =V= by =0.8x=, =C= by =1.15x=, and =f= by =1.25x=. Compute the new-to-old dynamic power ratio.
 - A MIPS loop of 4 instructions (containing one =lw= and one =sw=) runs for =50= iterations after 3 non-memory setup instructions. Find instruction fetches, data accesses, and total dynamic memory accesses.
 
-** Worked drill answers
-
-- Time reduction is =(25 - 15) / 25 = 40%=; speedup is =25 / 15 = 1.67x=.
-- Speedup is =1 / ((1 - 0.60) + 0.60 / 2) = 1 / 0.70 = 1.429x=; ceiling is =1 / 0.40 = 2.50x=.
-- =CPI = 0.40 * 1 + 0.30 * 4 + 0.10 * 3 + 0.20 * 2 = 2.3=; =Cycles = 2.3 * 10^9=; =CPU Time = (2.3 * 10^9) / (3 * 10^9) = 0.767 s=.
-- The unaffected =20 s= (=1 - f = 0.20=) sets a hard ceiling of =1 / 0.20 = 5x=, so no finite or infinite multiply speedup can reach =6x=.
-- =P_new / P_old = 1.15 * 0.8^2 * 1.25 = 1.15 * 0.64 * 1.25 = 0.9200= (an 8% power drop).
-- Instruction fetches: =3 + 50 * 4 = 203=; data accesses: =0 + 50 * 2 = 100=; total dynamic memory accesses: =203 + 100 = 303=.
+#+BEGIN_SOLUTION
+- Time reduction is ~(25 - 15) / 25 = 40%~; speedup is ~25 / 15 = 1.67x~.
+- Speedup is ~1 / ((1 - 0.60) + 0.60 / 2) = 1 / 0.70 = 1.429x~; ceiling is ~1 / 0.40 = 2.50x~.
+- ~CPI = 0.40 * 1 + 0.30 * 4 + 0.10 * 3 + 0.20 * 2 = 2.3~; ~Cycles = 2.3 * 10^9~; ~CPU Time = (2.3 * 10^9) / (3 * 10^9) = 0.767 s~.
+- The unaffected =20 s= (~1 - f = 0.20~) sets a hard ceiling of ~1 / 0.20 = 5x~, so no finite or infinite multiply speedup can reach =6x=.
+- ~P_new / P_old = 1.15 * 0.8^2 * 1.25 = 1.15 * 0.64 * 1.25 = 0.9200~ (an 8% power drop).
+- Instruction fetches: ~3 + 50 * 4 = 203~; data accesses: ~0 + 50 * 2 = 100~; total dynamic memory accesses: ~203 + 100 = 303~.
+#+END_SOLUTION
 
 * Common traps
 
-- *Confusing "1.5x faster" with "50% less time":* =1.5x= faster means =Time_old / Time_new = 1.5=, a 33.3% time reduction.
+- *Confusing "1.5x faster" with "50% less time":* =1.5x= faster means ~Time_old / Time_new = 1.5~, a 33.3% time reduction.
 - *Plugging instruction fraction into Amdahl's Law:* =f= must be the fraction of original *execution time* (=(P_i * CPI_i) / CPI_old=), never the raw instruction percentage.
 - *Dropping instruction fetches in HW1 Q8:* every dynamic instruction fetches 1 word from instruction memory in addition to any data access from =lw= or =sw=.
 - *Using static code size instead of dynamic IC:* loop instructions count once per executed iteration.
 - *Trusting MIPS rating or raw IC alone:* Compiler 2 (L5 p24) posts higher MIPS yet runs slower; Seq 2 (L5 p18) executes more instructions yet finishes sooner.
 - *Averaging normalized ratios with AM:* arithmetic mean of normalized ratios flips the winner when the reference machine changes; use geometric mean.
-- *Forgetting =V^2= in dynamic power:* voltage enters squared in =P = C * V^2 * f=.
+- *Forgetting =V^2= in dynamic power:* voltage enters squared in ~P = C * V^2 * f~.
 
 * Sources
 

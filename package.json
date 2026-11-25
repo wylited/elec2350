@@ -9,7 +9,8 @@
     "build": "node scripts/sync-vendors.mjs && pnpm --dir apps/site build",
     "dev": "node scripts/sync-vendors.mjs && pnpm --dir apps/site dev",
     "preview": "pnpm --dir apps/site preview",
-    "typecheck": "pnpm --dir apps/site exec tsc --noEmit",
+    "typecheck": "pnpm --dir apps/site exec tsc --noEmit && pnpm --dir apps/site exec tsc -p tsconfig.typst.json",
+    "typst:check": "node apps/site/typst/cli.ts apps/site/src/pages",
     "test": "vitest run",
     "lint": "eslint ."
   },

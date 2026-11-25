@@ -187,6 +187,8 @@ Hex:     0    0    1    1    4    1    0    0    -> 0x00114100
 
 Run the block below and open the =Program= listing panel to verify that the assembler emits =0x02328020=, =0x2149FFE0=, =0x01B2502A=, and =0x00114100= for the four marked instructions.
 
+#+EXERCISE: Verify R/I/shift instruction results and encodings
+#+CHECK: 35 68 1 160
 #+NAME: encode-verify
 #+BEGIN_SRC mips
 .text
@@ -242,13 +244,13 @@ Exams test encoding an entire labeled snippet starting at a non-zero base addres
 
 | Address | Label | Instruction | Format | Machine word |
 |---------+-------+-------------+--------+--------------|
-| =0x04001258= | | =slt $t2, $t5, $s2= | R | =0x01B2502A= |
-| =0x0400125C= | | =bne $s2, $s4, ELSE= | I | =0x16540003= |
-| =0x04001260= | | =lw $s4, 84($s1)= | I | =0x8E340054= |
-| =0x04001264= | | =j DONE= | J | =0x0900049D= |
-| =0x04001268= | | =nop= | R | =0x00000000= |
+| =0x04001258= |  | =slt $t2, $t5, $s2= | R | =0x01B2502A= |
+| =0x0400125C= |  | =bne $s2, $s4, ELSE= | I | =0x16540003= |
+| =0x04001260= |  | =lw $s4, 84($s1)= | I | =0x8E340054= |
+| =0x04001264= |  | =j DONE= | J | =0x0900049D= |
+| =0x04001268= |  | =nop= | R | =0x00000000= |
 | =0x0400126C= | =ELSE:= | =addi $t2, $t2, -118= | I | =0x214AFF8A= |
-| =0x04001270= | | =nop= | R | =0x00000000= |
+| =0x04001270= |  | =nop= | R | =0x00000000= |
 | =0x04001274= | =DONE:= | (next instruction) | — | — |
 
 ** Bit-by-bit derivation for all six target words
@@ -334,7 +336,7 @@ lui $t0, 0x1234       # op=0x0F, rs=0, rt=8, imm=0x1234 -> 0x3C081234 -> $t0=0x1
 ori $t0, $t0, 0xABCD  # op=0x0D, rs=8, rt=8, imm=0xABCD -> 0x3508ABCD -> $t0=0x1234ABCD
 #+END_SRC
 
-Run the block below to observe sign extension (=-1=), zero extension (=0x0000FFFF = 65535=), 32-bit synthesis (=0x00010005 = 65541=), and =sll= shift scaling (=262140=), and inspect the =Program= panel to see =0x3C080001= (=lui=) and =0x35080005= (=ori=).
+Run the block below to observe sign extension (=-1=), zero extension (~0x0000FFFF = 65535~), 32-bit synthesis (~0x00010005 = 65541~), and =sll= shift scaling (=262140=), and inspect the =Program= panel to see =0x3C080001= (=lui=) and =0x35080005= (=ori=).
 
 #+NAME: imm-and-pseudoinst
 #+BEGIN_SRC mips
@@ -514,16 +516,24 @@ A C program becomes a running process through four stages:
 
 * Drill
 
-- *Q1 (R-type encode):* Encode =sub $t3, $s0, $t1= into 8 hex digits. *Answer:* ~op=0, rs=16($s0), rt=9($t1), rd=11($t3), shamt=0, funct=0x22~ -> =0x02095822=.
-- *Q2 (Backward branch):* A =beq $t0, $t1, top= sits at =0x00400030= and =top= is at =0x00400010=. Compute =imm16= and the 32-bit hex word. *Answer:* ~PC+4 = 0x00400034~, delta ~-36 bytes = -9 words = 0xFFF7~ -> =0x1109FFF7=.
-- *Q3 (Jump rollover):* Can a =j= instruction at =PC = 0x0FFFFFFC= jump to =0x00400000=? Why or why not? *Answer:* No; ~PC + 4 = 0x10000000~, so ~(PC+4)[31:28] = 0x1=, locking =j= into =0x1xxxxxxx=. Use =lui=/=ori= + =jr=.
-- *Q4 (Disassemble):* Decode =0x2108FFFC= into MIPS assembly. *Answer:* ~op=8(addi), rs=8($t0), rt=8($t0), imm16=-4~ -> =addi $t0, $t0, -4=.
-- *Q5 (Linker vs assembler):* Why does the assembler need the linker to patch =j= and =la= addresses, whereas local =beq= offsets can be resolved by the assembler alone? *Answer:* =beq= uses PC-relative offsets between labels in the same file, which stay invariant when the file is relocated; =j= and =la= embed absolute addresses assigned only at link time.
+- *Q1 (R-type encode):* Encode =sub $t3, $s0, $t1= into 8 hex digits.
+- *Q2 (Backward branch):* A =beq $t0, $t1, top= sits at =0x00400030= and =top= is at =0x00400010=. Compute =imm16= and the 32-bit hex word.
+- *Q3 (Jump rollover):* Can a =j= instruction at ~PC = 0x0FFFFFFC~ jump to =0x00400000=? Why or why not?
+- *Q4 (Disassemble):* Decode =0x2108FFFC= into MIPS assembly.
+- *Q5 (Linker vs assembler):* Why does the assembler need the linker to patch =j= and =la= addresses, whereas local =beq= offsets can be resolved by the assembler alone?
+
+#+BEGIN_SOLUTION
+- *Q1 (R-type encode):* ~op=0, rs=16($s0), rt=9($t1), rd=11($t3), shamt=0, funct=0x22~ -> =0x02095822=.
+- *Q2 (Backward branch):* ~PC+4 = 0x00400034~, delta ~-36 bytes = -9 words = 0xFFF7~ -> =0x1109FFF7=.
+- *Q3 (Jump rollover):* No; ~PC + 4 = 0x10000000~, so ~(PC+4)[31:28] = 0x1~, locking =j= into =0x1xxxxxxx=. Use =lui= / =ori= + =jr=.
+- *Q4 (Disassemble):* ~op=8(addi), rs=8($t0), rt=8($t0), imm16=-4~ -> =addi $t0, $t0, -4=.
+- *Q5 (Linker vs assembler):* =beq= uses PC-relative offsets between labels in the same file, which stay invariant when the file is relocated; =j= and =la= embed absolute addresses assigned only at link time.
+#+END_SOLUTION
 
 * Common traps
 
 - *Packing =rd, rs, rt= in assembly order:* R-type machine words always pack =rs=, then =rt=, then =rd=.
-- *Putting the shifted register in =rs= for =sll=/=srl=:* fixed shifts set =rs = 0= and place the source register in =rt=.
+- *Putting the shifted register in =rs= for =sll= / =srl=:* fixed shifts set ~rs = 0~ and place the source register in =rt=.
 - *Computing branch offsets from =PC= instead of =PC + 4=:* always subtract =PC + 4= from the target, then divide by 4.
 - *Forgetting to shift right by 2 on =j= and =jal=:* =target26= holds bits =[27:2]= of the byte address, not bits =[25:0]=.
 - *Ignoring pseudo-instruction expansion when counting addresses:* =la= and 32-bit =li= occupy 8 bytes (2 words), not 4 bytes.

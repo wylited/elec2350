@@ -237,6 +237,8 @@ sign-extension, and a leaf =jal= call. Predict
 the three printed numbers and hand-encode
 =add $s0, $s0, $t3= and =bne $t1, $t2, loop=.
 
+#+EXERCISE: Verify comprehensive finals-gym self-check
+#+CHECK: 50 255 100
 #+NAME: finals-self-check
 #+BEGIN_SRC mips
 .data
@@ -315,6 +317,8 @@ step against the worked solutions.
 
 ** Shape 1: Convert (10 minutes)
 
+Review: [[file:number-systems-and-twos-complement.org][Number Systems and Two's Complement]] and [[file:multiply-divide-and-ieee754.org][Multiplication, Division, and IEEE 754]].
+
 Drill prompts: convert =-45= to 8-bit 2's
 complement, convert =-45.75= to IEEE 754 single
 hex, and decode =0xC1A80000=.
@@ -331,6 +335,8 @@ hex, and decode =0xC1A80000=.
 
 ** Shape 2: Encode and decode (10 minutes)
 
+Review: [[file:machine-code-and-addressing.org][Machine Code Encoding, Decoding, and Addressing Modes]].
+
 Drill prompts: encode =add $t0, $s1, $s2=,
 encode =bne $t0, $t1, loop= at =0x0040001C=
 jumping to =0x00400010=, encode =j 0x00400100=,
@@ -339,8 +345,8 @@ and decode =0x8E28000C=.
 | Type | =[31:26]= | =[25:21]= | =[20:16]= | =[15:11]= | =[10:6]= | =[5:0]= |
 |---+---+---+---+---+---+---|
 | R | op(6) | rs(5) | rt(5) | rd(5) | sh(5) | fn(6) |
-| I | op(6) | rs(5) | rt(5) | imm (16 bits) |||
-| J | op(6) | target (26 bits) |||||
+| I | op(6) | rs(5) | rt(5) | imm (16 bits) |  |  |
+| J | op(6) | target (26 bits) |  |  |  |  |
 
 - R-type =add $t0, $s1, $s2=: ~op=0, rs=17, rt=18, rd=8, shamt=0, funct=32~ -> =0x02324020=.
 - Backward =bne $t0, $t1, loop=: ~PC+4 = 0x00400020~, delta ~-16/4 = -4 = 0xFFFC~, ~op=5, rs=8, rt=9~ -> =0x1509FFFC=.
@@ -348,6 +354,8 @@ and decode =0x8E28000C=.
 - Decode =0x8E28000C=: ~op=35 (lw), rs=17 ($s1), rt=8 ($t0), imm=12~ -> =lw $t0, 12($s1)=.
 
 ** Shape 3: Trace and procedures (15 minutes)
+
+Review: [[file:procedures-and-the-stack.org][Procedures, Stack Frames, and Recursion]].
 
 Drill prompt: =sum_down(n)= pushes a 12-byte
 frame (=$ra=, =$s0=, =$a0=), returns =0= if
@@ -370,6 +378,8 @@ frame (=$ra=, =$s0=, =$a0=), returns =0= if
 - Epilogue check: restore =$s0= and =$ra=, add 12 to =$sp=, set =$v0=, execute =jr $ra=.
 
 ** Shape 4: Datapath, control, faults, and pipeline timing (20 minutes)
+
+Review: [[file:single-cycle-datapath-and-control.org][The Single-Cycle Processor]] and [[file:pipeline-hazards-and-forwarding.org][Pipeline Hazards, Forwarding, and Stalls]].
 
 Drill prompts: fill the 9-signal control table,
 diagnose stuck-at faults (including =ALUSrc=
@@ -410,6 +420,8 @@ sw  $t3, 4($s0)               --  IF  ID  EX  ME  WB  (EX->EX)
 
 ** Shape 5: Evaluate performance and cache (15 minutes)
 
+Review: [[file:performance-and-amdahl.org][CPU Performance, CPI, and Amdahl's Law]].
+
 - Weighted CPI: 40% ALU (1), 25% load (5), 15% store (4), 20% branch (3) -> ~CPI = 0.40 + 1.25 + 0.60 + 0.60 = 2.85~.
 - Two CPUs (same IC): A (2.0 GHz, CPI 1.6) vs B (3.0 GHz, CPI 2.2) -> ~Time_A / Time_B = 0.80 / 0.7333 = 1.09x~ (B is 9% faster).
 - Amdahl ceiling: loads take 40% of runtime; infinite load speedup caps overall speedup at ~1 / (1 - 0.40) = 1.67x~.
@@ -418,16 +430,27 @@ sw  $t3, 4($s0)               --  IF  ID  EX  ME  WB  (EX->EX)
 ** Rapid-fire 8-question mock mini-final
 
 Work all eight items in 12 minutes without
-notes, then check each inline answer:
+notes, then open the solution fold to check your answers:
 
-- Decode IEEE 754 =0x41B80000=. Answer: ~S=0, E=131 (e=4), F=0111_2=0.4375~ -> ~+1.4375 * 16 = +23.0~.
-- Encode =addi $t1, $s0, -4=. Answer: ~op=8, rs=16, rt=9, imm=0xFFFC~ -> =0x2209FFFC=.
-- Recursive 16-byte frame from ~$sp = 0x7fffeffc~ at depth 5. Lowest =$sp=? Answer: ~0x7fffeffc - 0x50 = 0x7fffefac~.
-- Control signal =MemtoReg= stuck at =0=. What breaks? Answer: =lw= breaks (writes ALU address instead of memory data); R, =sw=, =beq= work.
-- 6-instruction block with 2 load-use hazards (full forwarding). Total cycles? Answer: ~5 + (6 - 1) + 2 = 12 cycles~.
-- Amdahl: 5x speedup on a component taking 50% of runtime. Overall speedup? Answer: ~1 / (0.50 + 0.50 / 5) = 1.67x~.
-- 64 KiB 4-way set-associative cache, 32-byte blocks. Tag/index/offset bits? Answer: 2048 blocks, 512 sets -> ~tag=18, idx=9, off=5~.
-- Split I/D cache: ~CPI_base=1.5, I_miss=1%, D_miss=5%, 30% mem, Pen=60~. ~CPI_actual~? Answer: ~1.5 + 0.6 + 0.9 = 3.0~ (2.0x slower).
+- Decode IEEE 754 =0x41B80000=.
+- Encode =addi $t1, $s0, -4=.
+- Recursive 16-byte frame from ~$sp = 0x7fffeffc~ at depth 5. Lowest =$sp=?
+- Control signal =MemtoReg= stuck at =0=. What breaks?
+- 6-instruction block with 2 load-use hazards (full forwarding). Total cycles?
+- Amdahl: 5x speedup on a component taking 50% of runtime. Overall speedup?
+- 64 KiB 4-way set-associative cache, 32-byte blocks. Tag/index/offset bits?
+- Split I/D cache: ~CPI_base=1.5, I_miss=1%, D_miss=5%, 30% mem, Pen=60~. ~CPI_actual~?
+
+#+BEGIN_SOLUTION
+- *Q1:* ~S=0, E=131 (e=4), F=0111_2=0.4375~ -> ~+1.4375 * 16 = +23.0~.
+- *Q2:* ~op=8, rs=16, rt=9, imm=0xFFFC~ -> =0x2209FFFC=.
+- *Q3:* ~0x7fffeffc - 0x50 = 0x7fffefac~.
+- *Q4:* =lw= breaks (writes ALU address instead of memory data); R, =sw=, =beq= work.
+- *Q5:* ~5 + (6 - 1) + 2 = 12 cycles~.
+- *Q6:* ~1 / (0.50 + 0.50 / 5) = 1.67x~.
+- *Q7:* 2048 blocks, 512 sets -> ~tag=18, idx=9, off=5~.
+- *Q8:* ~1.5 + 0.6 + 0.9 = 3.0~ (2.0x slower).
+#+END_SOLUTION
 
 ** Pacing a 120-minute final
 
@@ -458,7 +481,7 @@ everything else cleanly from invariants.
 - Multiplying I-cache miss rate by ~Mem_Insn_Freq~ in split-cache CPI (every instruction fetches from I-cache, so frequency is =1.0=).
 - Applying Amdahl's Law to instruction count share instead of execution time share.
 - Forgetting that =lw= followed immediately by a consumer still costs 1 stall cycle even with full forwarding.
-- Mixing up =addi= (sign-extends 16-bit immediate) and =andi=/=ori= (zero-extends 16-bit immediate).
+- Mixing up =addi= (sign-extends 16-bit immediate) and =andi= / =ori= (zero-extends 16-bit immediate).
 
 * Sources
 

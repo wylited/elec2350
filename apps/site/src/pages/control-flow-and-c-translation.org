@@ -76,7 +76,7 @@ scratch register, and you branch to =L= when the C condition holds:
 
 Two symmetries let you derive any row without memorizing six patterns:
 
-- Swap the operands of =slt= to flip =<= into =>= (=a > b= is =b < a=).
+- Swap the operands of =slt= to flip ~<= into =>= (=a > b~ is =b < a=).
 - Flip =bne $t0, $zero= to =beq $t0, $zero= to negate the test
   (~a >= b~ is ~!(a < b)~, and ~a <= b~ is ~!(b < a)~).
 
@@ -101,7 +101,7 @@ beq  $t0, $zero, OOB    # branch if index < 0 OR index >= limit
 
 The trick works because every negative two's-complement integer has bit
 31 set to =1=. Under unsigned interpretation, any negative value is at
-least =0x80000000= (=2^31 = 2147483648=), which is strictly greater than
+least =0x80000000= (~2^31 = 2147483648~), which is strictly greater than
 any valid positive =limit=.
 
 | Signed index | 32-bit hex | Unsigned value | Limit | sltu result | Meaning |
@@ -256,6 +256,8 @@ iterations (~sum = 36~). Rewrite ~i <= 12~ as =i < 13= with
 =slti $t0, $s0, 13; beq $t0, $zero, DONE=, or load =12= into =$t1= and
 test =12 < i= with =slt $t0, $t1, $s0; bne $t0, $zero, DONE=.
 
+#+EXERCISE: Verify HW1 Q1c loop sum and final index
+#+CHECK: 39 13
 #+NAME: hw1-q1c-for
 #+BEGIN_SRC mips
 .text
@@ -587,34 +589,23 @@ DONE:
 
 * Drill
 
-- Translate ~if (a > b) c = a - b; else c = b - a;~ using only =slt=,
-  =beq=, =sub=, and =j=, with =a, b, c= in =$s0, $s1, $s2=. *Answer:*
-  =slt $t0, $s1, $s0= (=b < a=), =beq $t0, $zero, ELSE=,
-  =sub $s2, $s0, $s1=, =j EXIT=, =ELSE: sub $s2, $s1, $s0=, =EXIT:=.
-- Rewrite =hw1-q1c-for= for ~for (i = 12; i >= 0; i--) sum += 3;~ and
-  verify iteration count and final =i=. *Answer:* initialize
-  =addi $s0, $zero, 12=, test =slt $t0, $s0, $zero= plus
-  =bne $t0, $zero, DONE=, decrement =addi $s0, $s0, -1=; runs 13 times
-  with ~sum = 39~ and final ~i = -1~.
-- Translate ~if (a < 10 && b != 0) c = 1;~ with short-circuiting so
-  ~b != 0~ is skipped when ~a >= 10~. *Answer:* =slti $t0, $s0, 10=,
-  =beq $t0, $zero, EXIT=, =beq $s1, $zero, EXIT=, =addi $s2, $zero, 1=,
-  =EXIT:=.
-- Predict the result of =sltu $t0, $s0, $s1= when ~$s0 = -5~ and
-  ~$s1 = 10~. *Answer:* ~$t0 = 0~, because =-5= is =0xFFFFFFFB=
-  (=4294967291= unsigned), which is not less than =10=.
-- In =switch (k)= with 6 cases (=0..5=), what happens if you forget
-  =sll $t0, $s0, 2= before =add $t0, $t1, $t0=? *Answer:* for ~k = 1~,
-  =lw $t1, 0($t0)= attempts a word load at =JTABLE + 1=, raising an
-  unaligned word-address exception.
-- Change =arrA= to =[1, 2, 3, 0]= and =arrB= to =[4, 5, 6, 0]= in
-  =array-cond-swap= and find the dynamic instruction count inside
-  =LOOP=. *Answer:* all 3 elements swap (11 instructions each) plus 2
-  for the sentinel exit, giving ~3 * 11 + 2 = 35~ dynamic instructions.
-- Evaluate =slt $t0, $s0, $s1= and =sltu $t0, $s0, $s1= by hand for
-  ~$s0 = 0x80000000~ and ~$s1 = 0x7FFFFFFF~. *Answer:* =slt= gives =1=
-  (=-2147483648 < 2147483647=), while =sltu= gives =0=
-  (=2147483648 > 2147483647=).
+- Translate ~if (a > b) c = a - b; else c = b - a;~ using only =slt=, =beq=, =sub=, and =j=, with =a, b, c= in =$s0, $s1, $s2=.
+- Rewrite =hw1-q1c-for= for ~for (i = 12; i >= 0; i--) sum += 3;~ and verify iteration count and final =i=.
+- Translate ~if (a < 10 && b != 0) c = 1;~ with short-circuiting so ~b != 0~ is skipped when ~a >= 10~.
+- Predict the result of =sltu $t0, $s0, $s1= when ~$s0 = -5~ and ~$s1 = 10~.
+- In =switch (k)= with 6 cases (=0..5=), what happens if you forget =sll $t0, $s0, 2= before =add $t0, $t1, $t0=?
+- Change =arrA= to =[1, 2, 3, 0]= and =arrB= to =[4, 5, 6, 0]= in =array-cond-swap= and find the dynamic instruction count inside =LOOP=.
+- Evaluate =slt $t0, $s0, $s1= and =sltu $t0, $s0, $s1= by hand for ~$s0 = 0x80000000~ and ~$s1 = 0x7FFFFFFF~.
+
+#+BEGIN_SOLUTION
+- *Q1:* =slt $t0, $s1, $s0= (=b < a=), =beq $t0, $zero, ELSE=, =sub $s2, $s0, $s1=, =j EXIT=, =ELSE: sub $s2, $s1, $s0=, =EXIT:=.
+- *Q2:* initialize =addi $s0, $zero, 12=, test =slt $t0, $s0, $zero= plus =bne $t0, $zero, DONE=, decrement =addi $s0, $s0, -1=; runs 13 times with ~sum = 39~ and final ~i = -1~.
+- *Q3:* =slti $t0, $s0, 10=, =beq $t0, $zero, EXIT=, =beq $s1, $zero, EXIT=, =addi $s2, $zero, 1=, =EXIT:=.
+- *Q4:* ~$t0 = 0~, because =-5= is =0xFFFFFFFB= (=4294967291= unsigned), which is not less than =10=.
+- *Q5:* for ~k = 1~, =lw $t1, 0($t0)= attempts a word load at =JTABLE + 1=, raising an unaligned word-address exception.
+- *Q6:* all 3 elements swap (11 instructions each) plus 2 for the sentinel exit, giving ~3 * 11 + 2 = 35~ dynamic instructions.
+- *Q7:* =slt= gives =1= (=-2147483648 < 2147483647=), while =sltu= gives =0= (=2147483648 > 2147483647=).
+#+END_SOLUTION
 
 * Common traps
 

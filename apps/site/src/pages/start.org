@@ -11,7 +11,7 @@ The semester progresses through five acts. Each act locks in the interface or co
 
 - *Act 1, Representation:* how fixed-width bit strings encode unsigned integers, signed two's complement integers, ASCII text, and IEEE 754 single-precision floating-point values, plus how integer and floating-point arithmetic detect overflow.
 - *Act 2, ISA Contract:* how MIPS32 exposes 32 registers, byte-addressed memory, alignment, endianness, branches, loops, 32-bit R/I/J machine encodings, and procedure stack frames.
-- *Act 3, Performance:* how the Iron Law (=CPU Time = IC * CPI * T_clk=), weighted average CPI, Amdahl's Law, benchmark means, and the Power Wall quantify hardware trade-offs.
+- *Act 3, Performance:* how the Iron Law (~CPU Time = IC * CPI * T_clk~), weighted average CPI, Amdahl's Law, benchmark means, and the Power Wall quantify hardware trade-offs.
 - *Act 4, Processor Implementation:* how combinational gates, sequential state elements, single-cycle control and fault analysis, multi-cycle execution, and a 5-stage pipeline with forwarding and stalls execute MIPS32 instructions in hardware.
 - *Act 5, Memory Hierarchy:* how spatial and temporal locality allow small on-die SRAM caches to serve most accesses, how tag/index/offset bits map addresses, and how miss penalties set AMAT (average memory access time).
 
@@ -21,20 +21,20 @@ Every page in this site aligns to specific ELEC2350 lectures (L0-L8 and LX), tut
 
 | Act | Guide | Lectures | Tutorials | Labs | Homeworks / Prep |
 |-----+-------+----------+-----------+------+------------------|
-| 0 | Start Here | L0, L1 | -- | -- | -- |
-| 1 | Number Systems, Two's Complement, and Integer Arithmetic | L2 | T1 | -- | ExtraEx1 |
-| 2 | MIPS ISA: Registers, Arithmetic, Shifts, and Bitwise Ops | L3 | T2 | Lab 1 | HW1 Q3-Q4 |
-| 2 | Memory, Byte Addressing, Alignment, and Endianness | L3 | T2-T3 | -- | HW1 Q1b, Q8 |
-| 2 | Branches, Loops, and Translating C to MIPS | L3 | T3 | -- | HW1 Q1, Q5 |
-| 2 | Machine Code Encoding, Decoding, and Addressing Modes | L3 | T4 | Lab 2 | HW1 Q2 |
-| 2 | Procedures, Stack Frames, and Recursion | L3 | T6 | -- | -- |
-| 1 | Multiplication, Division, and IEEE 754 Floating Point | L4 | T5 | -- | HW1 Q6-Q7 |
-| 3 | CPU Performance, CPI, and Amdahl's Law | L5 | -- | -- | HW1 Q8, HW2 Q4, ExtraEx1 |
-| 4 | Digital Logic Foundations: Gates, Timing, and FSMs | LX | -- | -- | -- |
-| 4 | The Single-Cycle Processor: Datapath, Control, and Faults | L6 | T7-T8 | Lab 3 | HW2 Q1, Q3 |
-| 4 | Multi-Cycle Execution and the 5-Stage Pipeline | L7 | T9 | -- | HW2 Q4 |
-| 4 | Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs | L7 | T9 | Lab 4 | HW2 Q2, Q5 |
-| 5 | Memory Hierarchy (Caches) and the Finals Exam Gym | L8, P&H 5.1-5.3 | -- | -- | Finals Prep |
+| 0 | Start Here (this page) | L0, L1 | -- | -- | -- |
+| 1 | [[file:number-systems-and-twos-complement.org][Number Systems, Two's Complement, and Integer Arithmetic]] | L2 | T1 | -- | ExtraEx1 |
+| 2 | [[file:mips-isa-and-arithmetic.org][MIPS ISA: Registers, Arithmetic, Shifts, and Bitwise Ops]] | L3 | T2 | Lab 1 | HW1 Q3-Q4 |
+| 2 | [[file:memory-alignment-and-endianness.org][Memory, Byte Addressing, Alignment, and Endianness]] | L3 | T2-T3 | -- | HW1 Q1b, Q8 |
+| 2 | [[file:control-flow-and-c-translation.org][Branches, Loops, and Translating C to MIPS]] | L3 | T3 | -- | HW1 Q1, Q5 |
+| 2 | [[file:machine-code-and-addressing.org][Machine Code Encoding, Decoding, and Addressing Modes]] | L3 | T4 | Lab 2 | HW1 Q2 |
+| 2 | [[file:procedures-and-the-stack.org][Procedures, Stack Frames, and Recursion]] | L3 | T6 | -- | -- |
+| 1 | [[file:multiply-divide-and-ieee754.org][Multiplication, Division, and IEEE 754 Floating Point]] | L4 | T5 | -- | HW1 Q6-Q7 |
+| 3 | [[file:performance-and-amdahl.org][CPU Performance, CPI, and Amdahl's Law]] | L5 | -- | -- | HW1 Q8, HW2 Q4, ExtraEx1 |
+| 4 | [[file:digital-logic-for-datapaths.org][Digital Logic Foundations: Gates, Timing, and FSMs]] | LX | -- | -- | -- |
+| 4 | [[file:single-cycle-datapath-and-control.org][The Single-Cycle Processor: Datapath, Control, and Faults]] | L6 | T7-T8 | Lab 3 | HW2 Q1, Q3 |
+| 4 | [[file:multicycle-and-pipelining.org][Multi-Cycle Execution and the 5-Stage Pipeline]] | L7 | T9 | -- | HW2 Q4 |
+| 4 | [[file:pipeline-hazards-and-forwarding.org][Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs]] | L7 | T9 | Lab 4 | HW2 Q2, Q5 |
+| 5 | [[file:memory-hierarchy-and-finals-gym.org][Memory Hierarchy (Caches) and the Finals Exam Gym]] | L8, P&H 5.1-5.3 | -- | -- | Finals Prep |
 
 ** Seven-day pre-final study schedule (Dec 11 to Dec 17, 2026)
 
@@ -126,7 +126,7 @@ The *power supply* sits outside these five architectural boxes. It delivers elec
 - *Intel Core i7-5960X:* 2.6 billion transistors on a 17.6 by 20.2 mm^2 die.
 - *Apple A13:* 8.5 billion transistors on a 98 mm^2 die built on a 7 nm process.
 
-For thirty years, shrinking transistors let architects raise clock frequencies generation after generation. Around the mid-2000s, single-core frequency scaling hit the *Power Wall*: dynamic switching power scales with capacitive load, supply voltage squared, and clock frequency (=P = C * V^2 * f=). Once supply voltage could no longer fall without severe leakage current, raising frequency caused heat density to exceed air-cooling limits.
+For thirty years, shrinking transistors let architects raise clock frequencies generation after generation. Around the mid-2000s, single-core frequency scaling hit the *Power Wall*: dynamic switching power scales with capacitive load, supply voltage squared, and clock frequency (~P = C * V^2 * f~). Once supply voltage could no longer fall without severe leakage current, raising frequency caused heat density to exceed air-cooling limits.
 
 Architects bypassed the Power Wall through *parallelism* at two levels:
 
@@ -200,7 +200,7 @@ Follow these five checks during Labs 1-4 to avoid silent grading errors:
 
 ** Block 1: hello-machine
 
-This first program places a NUL-terminated string in =.data=, computes =23 + 50 = 73= in registers, prints the label and integer sum, emits a newline, and exits cleanly.
+This first program places a NUL-terminated string in =.data=, computes ~23 + 50 = 73~ in registers, prints the label and integer sum, emits a newline, and exits cleanly.
 
 #+NAME: hello-machine
 #+BEGIN_SRC mips
@@ -234,7 +234,7 @@ main:
 
 After clicking *Run*, verify three panels to link source syntax to live machine state:
 
-- *Registers panel:* check that =$t0 = 0x00000017= (=0d23=), =$t1 = 0x00000032= (=0d50=), =$t2 = 0x00000049= (=0d73=), and =$v0 = 0x0000000a= (=0d10=).
+- *Registers panel:* check that ~$t0 = 0x00000017~ (=0d23=), ~$t1 = 0x00000032~ (=0d50=), ~$t2 = 0x00000049~ (=0d73=), and ~$v0 = 0x0000000a~ (=0d10=).
 - *Program Listing panel:* confirm =.text= begins at =0x00400000= and observe how pseudo-instructions like =la $a0, msg= expand into native 32-bit instructions (=lui= plus =ori=).
 - *Data Hexdump panel:* inspect address =0x10010000= and locate the ASCII bytes =45 4c 45 43= (="ELEC"=) followed by the remaining characters and the terminating =00= NUL byte (16 bytes total).
 
@@ -274,7 +274,7 @@ main:
 Step through this block rather than running straight to the end:
 
 - Click the gutter on =addi $zero, $zero, 99= (=0x00400000=) to place a breakpoint, then click *Run*.
-- Confirm =PC = 0x00400000= and =$zero = 0x00000000= before stepping.
+- Confirm ~PC = 0x00400000~ and ~$zero = 0x00000000~ before stepping.
 - Press *Step* once: =PC= advances by 4 bytes to =0x00400004=, and =$zero= stays =0x00000000= despite adding =99=.
 - Press *Step* twice more: watch =PC= step through =0x00400008= and =0x0040000c= as =$t0= and =$a0= load =0x0000002a= (=0d42=).
 - Click *Run* to finish and verify Console prints =42 0=.
@@ -283,6 +283,8 @@ Step through this block rather than running straight to the end:
 
 This third program tours =.data=, =.text=, load/store addressing, conditional branching, and memory writeback in one short run. It loads two words from =.data=, checks whether they are equal with =beq=, computes their sum, stores the result back to =.data=, reloads it from memory, and prints the value.
 
+#+EXERCISE: Run the memory, branch, and store tour
+#+CHECK: stored sum = 45
 #+NAME: memory-and-branch-tour
 #+BEGIN_SRC mips
 .data
@@ -329,8 +331,8 @@ store_it:
 
 Inspect what changed after *Run*:
 
-- *Data Hexdump panel:* at =0x10010008= (word offset =8= from =val_a=), the initial =00 00 00 00= has been overwritten with =2d 00 00 00= (little-endian =0x0000002d = 0d45=).
-- *Registers panel:* =$s0 = 0x10010000=, =$t0 = 0x00000012=, =$t1 = 0x0000001b=, =$t2 = 0x0000002d=, and =$t3 = 0x0000002d=.
+- *Data Hexdump panel:* at =0x10010008= (word offset =8= from =val_a=), the initial =00 00 00 00= has been overwritten with =2d 00 00 00= (little-endian ~0x0000002d = 0d45~).
+- *Registers panel:* ~$s0 = 0x10010000~, ~$t0 = 0x00000012~, ~$t1 = 0x0000001b~, ~$t2 = 0x0000002d~, and ~$t3 = 0x0000002d~.
 - *DrMIPS comparison:* in DrMIPS, where =.data= starts at =0x00000000=, the same three memory accesses would be written =lw $t0, 0($0)=, =lw $t1, 4($0)=, and =sw $t2, 8($0)= without needing =la $s0, val_a=.
 
 * The five ELEC2350 exam shapes and marking discipline
@@ -349,20 +351,29 @@ Graders award substantial partial credit when your intermediate steps are explic
 
 - *Explicit base prefixes:* always prefix numbers when bases mix, writing =0d15=, =0x0F=, and =0b1111= instead of bare =15= or =1111=.
 - *Full eight-hex-digit PC addresses:* write instruction and memory addresses with all 8 hex digits (=0x00400008=, never shortened to =400008=).
-- *Five-bit binary register numbers:* when encoding R-type or I-type instructions, write every =rs=, =rt=, and =rd= register number as an explicit 5-bit binary field (for example, =$t0 = 8 = 0b01000=).
+- *Five-bit binary register numbers:* when encoding R-type or I-type instructions, write every =rs=, =rt=, and =rd= register number as an explicit 5-bit binary field (for example, ~$t0 = 8 = 0b01000~).
 - *Show every intermediate step:* display bit-field groupings, sign extensions, formula substitutions, and intermediate cycle counts before boxing the final result.
-- *Check =PC + 4= on every branch:* MIPS branch target addresses are computed relative to =PC + 4= (=Target = (PC + 4) + (sign_ext(imm16) << 2)=), never relative to =PC=. Re-check =PC + 4= before finalizing any branch offset or target.
+- *Check =PC + 4= on every branch:* MIPS branch target addresses are computed relative to =PC + 4= (~Target = (PC + 4) + (sign_ext(imm16) << 2)~), never relative to =PC=. Re-check =PC + 4= before finalizing any branch offset or target.
 
 * Drill
 
-Work through these six checks before moving to Number Systems, Two's Complement, and Integer Arithmetic.
+Work through these six checks before moving to [[file:number-systems-and-twos-complement.org][Number Systems, Two's Complement, and Integer Arithmetic]].
 
-- Edit =hello-machine= so it computes =100 + 2350=. What exact line appears in Console, and what 8-hex-digit value appears in =$t2=? *Answer:* Console prints =ELEC2350 sum = 2450=, and =$t2 = 0x00000992=.
-- Count the exact number of bytes occupied by ="ELEC2350 sum = "= (including its NUL terminator) starting at =0x10010000= in =hello-machine=. *Answer:* 15 printable characters plus 1 NUL byte (=0x00=) = 16 bytes (=0x10010000= through =0x1001000F=).
-- In =memory-and-branch-tour=, change =val_b= from =27= to =18= and trace which branch runs. *Answer:* =beq $t0, $t1, equal= is taken, =sll $t2, $t0, 1= computes =36= (=0x00000024=), and Console prints =stored sum = 36=.
-- Classify an SSD and a power supply under the five architectural computer components from L1. *Answer:* SSD belongs to *Memory* (secondary storage), not I/O; the power supply is outside the five architectural components.
-- State the difference between the ISA and microarchitecture in one sentence. *Answer:* The ISA is the programmer-visible contract (registers, instructions, memory model), while microarchitecture is the internal hardware implementation (single-cycle, pipeline, caches) that executes that ISA.
-- In DrMIPS Lab 4, an instruction is highlighted in *yellow* in the Assembled tab. Which pipeline stage is it occupying? *Answer:* EX (Execute).
+- Edit =hello-machine= so it computes =100 + 2350=. What exact line appears in Console, and what 8-hex-digit value appears in =$t2=?
+- Count the exact number of bytes occupied by ~"ELEC2350 sum = "~ (including its NUL terminator) starting at =0x10010000= in =hello-machine=.
+- In =memory-and-branch-tour=, change =val_b= from =27= to =18= and trace which branch runs.
+- Classify an SSD and a power supply under the five architectural computer components from L1.
+- State the difference between the ISA and microarchitecture in one sentence.
+- In DrMIPS Lab 4, an instruction is highlighted in *yellow* in the Assembled tab. Which pipeline stage is it occupying?
+
+#+BEGIN_SOLUTION
+- *Q1:* Console prints ~ELEC2350 sum = 2450~, and ~$t2 = 0x00000992~.
+- *Q2:* 15 printable characters plus 1 NUL byte (=0x00=) = 16 bytes (=0x10010000= through =0x1001000F=).
+- *Q3:* =beq $t0, $t1, equal= is taken, =sll $t2, $t0, 1= computes =36= (=0x00000024=), and Console prints ~stored sum = 36~.
+- *Q4:* SSD belongs to *Memory* (secondary storage), not I/O; the power supply is outside the five architectural components.
+- *Q5:* The ISA is the programmer-visible contract (registers, instructions, memory model), while microarchitecture is the internal hardware implementation (single-cycle, pipeline, caches) that executes that ISA.
+- *Q6:* EX (Execute).
+#+END_SOLUTION
 
 * Common traps
 

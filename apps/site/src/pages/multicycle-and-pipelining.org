@@ -7,7 +7,7 @@ A single-cycle MIPS processor completes every instruction in one clock cycle, wh
 
 In the single-cycle datapath, =lw= traverses all five major hardware units in series: instruction memory, register file read, ALU address calculation, data memory read, and register file write-back. Because every instruction shares one fixed clock period, =T_sc= must be at least the sum of all five unit delays.
 
-- *Worst-case clock period*: =T_sc = t_IM + t_RF + t_ALU + t_DM + t_RF_wr= (set by =lw=).
+- *Worst-case clock period*: ~T_sc = t_IM + t_RF + t_ALU + t_DM + t_RF_wr~ (set by =lw=).
 - *Idle hardware on fast instructions*: =beq= never touches data memory or register write-back, and =j= never uses the ALU, yet both wait the full =T_sc=.
 - *Duplicated functional units*: single-cycle requires separate instruction and data memories plus two dedicated adders (=PC + 4= and branch target) alongside the main ALU because one unit cannot serve two roles in the same cycle.
 
@@ -15,25 +15,25 @@ In the single-cycle datapath, =lw= traverses all five major hardware units in se
 
 ** Hardware sharing and internal registers
 
-The multi-cycle datapath divides each instruction into 3 to 5 short clock cycles, where each cycle uses at most one major functional unit. The clock period shrinks from the *sum* of all five unit delays to the *maximum* single-unit delay (=T_mc = max(unit delays)=), and hardware units are shared across cycles through multiplexers.
+The multi-cycle datapath divides each instruction into 3 to 5 short clock cycles, where each cycle uses at most one major functional unit. The clock period shrinks from the *sum* of all five unit delays to the *maximum* single-unit delay (~T_mc = max(unit delays)~), and hardware units are shared across cycles through multiplexers.
 
 - *One unified memory*: stores both instructions and data. The =IorD= mux selects the memory address: =0= uses =PC= (instruction fetch), =1= uses =ALUOut= (data load or store).
 - *One shared ALU*: computes =PC + 4=, branch targets, effective addresses, and R-type operations. =ALUSrcA= (2:1 mux) selects =PC= (=0=) or =A= (=1=); =ALUSrcB= (4:1 mux) selects =B= (=00=), constant =4= (=01=), =SE(imm)= (=10=), or =SE(imm) << 2= (=11=).
-- *Five internal state registers*: hold values across clock edges inside one instruction. =IR= (Instruction Register) is written *only* during Step 1 when =IRWrite = 1= so instruction bits remain stable for later steps. =MDR= (Memory Data Register), =A=, =B=, and =ALUOut= are written unconditionally on every clock edge.
+- *Five internal state registers*: hold values across clock edges inside one instruction. =IR= (Instruction Register) is written *only* during Step 1 when ~IRWrite = 1~ so instruction bits remain stable for later steps. =MDR= (Memory Data Register), =A=, =B=, and =ALUOut= are written unconditionally on every clock edge.
 
 ** Five-step execution breakdown
 
-Each instruction executes only the steps it needs and then loops back to Step 1 (Fetch). Step 2 speculatively computes the branch target =PC + (SE(imm) << 2)= into =ALUOut= while decoding the opcode, allowing =beq= to finish in Step 3 as soon as the ALU tests =A - B == 0=.
+Each instruction executes only the steps it needs and then loops back to Step 1 (Fetch). Step 2 speculatively computes the branch target =PC + (SE(imm) << 2)= into =ALUOut= while decoding the opcode, allowing =beq= to finish in Step 3 as soon as the ALU tests ~A - B == 0~.
 
 | Step | Stage name | Operations performed |
 |------+------------+----------------------|
-| 1 | Fetch | =IR = Mem[PC]=; =PC = PC + 4= |
-| 2 | Decode | =A = Reg[rs]=; =B = Reg[rt]=; =ALUOut = PC + (SE(imm) << 2)= |
-| 3 | Execute / Addr / Branch / Jump | =lw/sw=: =ALUOut = A + SE(imm)=; R-type: =ALUOut = A op B=; =beq=: if =A == B=, =PC = ALUOut=; =j=: =PC = {PC[31:28], addr26, 00}= |
-| 4 | MemAccess / R-complete | =lw=: =MDR = Mem[ALUOut]=; =sw=: =Mem[ALUOut] = B=; R-type: =Reg[rd] = ALUOut= |
-| 5 | MemRead-complete | =lw=: =Reg[rt] = MDR= |
+| 1 | Fetch | ~IR = Mem[PC]~; ~PC = PC + 4~ |
+| 2 | Decode | ~A = Reg[rs]~; ~B = Reg[rt]~; ~ALUOut = PC + (SE(imm) << 2)~ |
+| 3 | Execute / Addr / Branch / Jump | =lw/sw=: ~ALUOut = A + SE(imm)~; R-type: ~ALUOut = A op B~; =beq=: if ~A == B~, ~PC = ALUOut~; =j=: ~PC = {PC[31:28], addr26, 00}~ |
+| 4 | MemAccess / R-complete | =lw=: ~MDR = Mem[ALUOut]~; =sw=: ~Mem[ALUOut] = B~; R-type: ~Reg[rd] = ALUOut~ |
+| 5 | MemRead-complete | =lw=: ~Reg[rt] = MDR~ |
 
-Exact cycle counts per instruction class: =lw = 5=, =sw = 4=, =R-type = 4=, =beq = 3=, and =j = 3=.
+Exact cycle counts per instruction class: ~lw = 5~, ~sw = 4~, ~R-type = 4~, ~beq = 3~, and ~j = 3~.
 
 ** Complete multi-cycle control FSM (States S0 to S9)
 
@@ -41,16 +41,16 @@ A 10-state finite-state machine drives the multi-cycle datapath. Every instructi
 
 | State | Name | Key active control signals | Next state |
 |-------+------+----------------------------+------------|
-| =S0= | IF | =MemRead=1, IorD=0, IRWrite=1, ALUSrcA=0, ALUSrcB=01, ALUOp=00, PCWrite=1, PCSource=00= | =S1= |
-| =S1= | ID | =ALUSrcA=0, ALUSrcB=11, ALUOp=00= | =lw/sw->S2; R->S6; beq->S8; j->S9= |
-| =S2= | MemAddr | =ALUSrcA=1, ALUSrcB=10, ALUOp=00= | =lw->S3; sw->S5= |
-| =S3= | MemRead | =MemRead=1, IorD=1= | =S4= |
-| =S4= | MemWB | =RegDst=0, RegWrite=1, MemtoReg=1= | =S0= |
-| =S5= | MemWrite | =MemWrite=1, IorD=1= | =S0= |
-| =S6= | R-Exec | =ALUSrcA=1, ALUSrcB=00, ALUOp=10= | =S7= |
-| =S7= | R-WB | =RegDst=1, RegWrite=1, MemtoReg=0= | =S0= |
-| =S8= | Branch | =ALUSrcA=1, ALUSrcB=00, ALUOp=01, PCWriteCond=1, PCSource=01= | =S0= |
-| =S9= | Jump | =PCWrite=1, PCSource=10= | =S0= |
+| =S0= | IF | ~MemRead=1, IorD=0, IRWrite=1, ALUSrcA=0, ALUSrcB=01, ALUOp=00, PCWrite=1, PCSource=00~ | =S1= |
+| =S1= | ID | ~ALUSrcA=0, ALUSrcB=11, ALUOp=00~ | =lw/sw->S2; R->S6; beq->S8; j->S9= |
+| =S2= | MemAddr | ~ALUSrcA=1, ALUSrcB=10, ALUOp=00~ | =lw->S3; sw->S5= |
+| =S3= | MemRead | ~MemRead=1, IorD=1~ | =S4= |
+| =S4= | MemWB | ~RegDst=0, RegWrite=1, MemtoReg=1~ | =S0= |
+| =S5= | MemWrite | ~MemWrite=1, IorD=1~ | =S0= |
+| =S6= | R-Exec | ~ALUSrcA=1, ALUSrcB=00, ALUOp=10~ | =S7= |
+| =S7= | R-WB | ~RegDst=1, RegWrite=1, MemtoReg=0~ | =S0= |
+| =S8= | Branch | ~ALUSrcA=1, ALUSrcB=00, ALUOp=01, PCWriteCond=1, PCSource=01~ | =S0= |
+| =S9= | Jump | ~PCWrite=1, PCSource=10~ | =S0= |
 
 Verify the cycle count of any instruction by counting states visited before returning to =S0=: =lw= visits =S0 -> S1 -> S2 -> S3 -> S4= (5 cycles), =sw= visits =S0 -> S1 -> S2 -> S5= (4 cycles), R-type visits =S0 -> S1 -> S6 -> S7= (4 cycles), =beq= visits =S0 -> S1 -> S8= (3 cycles), and =j= visits =S0 -> S1 -> S9= (3 cycles).
 
@@ -67,9 +67,9 @@ Consider the L7 p25 instruction mix: 25% =lw= (5 cycles), 10% =sw= (4 cycles), 1
 | =ALU= | 0.52   | 4      | 2.08                  |
 | *Total* | *1.00* | -    | *CPI_mc = 4.12*       |
 
-If the single-cycle clock is =T_sc = 5T= (=CPI_sc = 1=) and the multi-cycle clock is =T_mc = T= (=CPI_mc = 4.12=), the speedup is:
+If the single-cycle clock is ~T_sc = 5T~ (~CPI_sc = 1~) and the multi-cycle clock is ~T_mc = T~ (~CPI_mc = 4.12~), the speedup is:
 
-- =Speedup = (CPI_sc * T_sc) / (CPI_mc * T_mc) = (1 * 5T) / (4.12 * T) = 1.214x= (21.4% faster).
+- ~Speedup = (CPI_sc * T_sc) / (CPI_mc * T_mc) = (1 * 5T) / (4.12 * T) = 1.214x~ (21.4% faster).
 
 You do *not* get a =5x= speedup even though the clock is =5x= faster. Multi-cycle still executes only one instruction at a time, so four out of five functional units sit idle in every cycle.
 
@@ -94,27 +94,27 @@ Inst 4                    [IF ] [ID ] [EX ] [MEM] [WB ]
 Inst 5                          [IF ] [ID ] [EX ] [MEM] [WB ]
 #+END_SRC
 
-At Cycle 5 the pipeline is full: five instructions occupy =WB=, =MEM=, =EX=, =ID=, and =IF= simultaneously. From Cycle 5 onward, one instruction completes every clock cycle (steady-state =CPI = 1= with no hazards).
+At Cycle 5 the pipeline is full: five instructions occupy =WB=, =MEM=, =EX=, =ID=, and =IF= simultaneously. From Cycle 5 onward, one instruction completes every clock cycle (steady-state ~CPI = 1~ with no hazards).
 
 ** Throughput versus latency and deep-pipeline limits
 
 Pipelining improves *throughput* (instructions completed per second), not *latency* (time for one instruction from fetch to write-back). For =n= hazard-free instructions in a =k=-stage pipeline:
 
-- *Total cycles*: =Total Cycles = n + k - 1= (first instruction takes =k= cycles; remaining =n - 1= finish 1 cycle apart).
-- *Ideal speedup*: =Speedup = (n * k) / (n + k - 1)=, which approaches =k= as =n -> infinity=.
-- *Real clock period*: =T_pipe = max(t_stage) + t_reg=, where =t_reg= is the pipeline register setup plus clock-to-Q delay.
+- *Total cycles*: ~Total Cycles = n + k - 1~ (first instruction takes =k= cycles; remaining =n - 1= finish 1 cycle apart).
+- *Ideal speedup*: ~Speedup = (n * k) / (n + k - 1)~, which approaches =k= as =n -> infinity=.
+- *Real clock period*: ~T_pipe = max(t_stage) + t_reg~, where =t_reg= is the pipeline register setup plus clock-to-Q delay.
 
-Compare the HW2 Q4 non-pipelined processor (=3.0 ns= combinational delay) against balanced 5-stage and 12-stage pipelines with =t_reg = 0.1 ns=:
+Compare the HW2 Q4 non-pipelined processor (=3.0 ns= combinational delay) against balanced 5-stage and 12-stage pipelines with ~t_reg = 0.1 ns~:
 
 | Design | Stage delay | =T_clk= | Single-inst. latency | Throughput | Speedup |
 |--------+-------------+---------+----------------------+------------+---------|
 | Non-pipelined | =3.00 ns= | =3.00 ns= | =3.00 ns= | =0.333 GIPS= | =1.00x= |
-| 5-stage ideal (=t_reg=0=) | =0.60 ns= | =0.60 ns= | =3.00 ns= | =1.667 GIPS= | =5.00x= |
-| 5-stage (=t_reg=0.1 ns=) | =0.60 ns= | =0.70 ns= | =3.50 ns= | =1.429 GIPS= | =4.29x= |
-| 12-stage ideal (=t_reg=0=) | =0.25 ns= | =0.25 ns= | =3.00 ns= | =4.000 GIPS= | =12.00x= |
-| 12-stage (=t_reg=0.1 ns=) | =0.25 ns= | =0.35 ns= | =4.20 ns= | =2.857 GIPS= | =8.57x= |
+| 5-stage ideal (~t_reg=0~) | =0.60 ns= | =0.60 ns= | =3.00 ns= | =1.667 GIPS= | =5.00x= |
+| 5-stage (~t_reg=0.1 ns~) | =0.60 ns= | =0.70 ns= | =3.50 ns= | =1.429 GIPS= | =4.29x= |
+| 12-stage ideal (~t_reg=0~) | =0.25 ns= | =0.25 ns= | =3.00 ns= | =4.000 GIPS= | =12.00x= |
+| 12-stage (~t_reg=0.1 ns~) | =0.25 ns= | =0.35 ns= | =4.20 ns= | =2.857 GIPS= | =8.57x= |
 
-Two exam takeaways follow directly from this table. First, =t_reg= hurts *both* throughput (raising =T_clk=) and latency (raising total delay by =k * t_reg=). Second, deeper pipelines hit diminishing returns: going from 5 to 12 stages (2.4x more stages) lifts throughput only 2.00x (=4.29x= to =8.57x=) because =t_reg = 0.10 ns= eats 28.6% of every 12-stage cycle, while single-instruction latency climbs from =3.50 ns= to =4.20 ns= (40% slower than non-pipelined). Unbalanced stages compound this loss because =T_pipe= is always capped by =max(t_stage) + t_reg=.
+Two exam takeaways follow directly from this table. First, =t_reg= hurts *both* throughput (raising =T_clk=) and latency (raising total delay by =k * t_reg=). Second, deeper pipelines hit diminishing returns: going from 5 to 12 stages (2.4x more stages) lifts throughput only 2.00x (=4.29x= to =8.57x=) because ~t_reg = 0.10 ns~ eats 28.6% of every 12-stage cycle, while single-instruction latency climbs from =3.50 ns= to =4.20 ns= (40% slower than non-pipelined). Unbalanced stages compound this loss because =T_pipe= is always capped by =max(t_stage) + t_reg=.
 
 * Pipeline register widths and the Write-Address bug
 
@@ -129,7 +129,7 @@ Exam questions frequently ask for the exact flip-flop width of each pipeline reg
 | =EX/MEM= | =BranchTarget (32) + Zero (1) + ALUResult (32) + RD2 (32) + WriteReg (5) + Ctrl (5)= | *107 bits* |
 | =MEM/WB= | =MemData (32) + ALUResult (32) + WriteReg (5) + Ctrl (2)= | *71 bits* |
 
-Total state across all four pipeline registers is =64 + 147 + 107 + 71 = 389 bits= in the base pipeline, or =394 bits= once the 5-bit =rs= field (=Inst[25:21]=) is added to =ID/EX= so the EX-stage forwarding unit can detect RAW hazards.
+Total state across all four pipeline registers is ~64 + 147 + 107 + 71 = 389 bits~ in the base pipeline, or =394 bits= once the 5-bit =rs= field (=Inst[25:21]=) is added to =ID/EX= so the EX-stage forwarding unit can detect RAW hazards.
 
 ** The Write-Address bug (L7 p39-40)
 
@@ -154,12 +154,14 @@ The main control unit decodes the opcode once in =ID= and produces the same 9 co
 | =sw=        | X      | 0      | 0      | 1      | 0      | 0       | 1        | 0        | X             |
 | =beq=       | X      | 0      | 1      | 0      | 1      | 0       | 0        | 0        | X             |
 
-Watch the =MemtoReg= polarity convention across lecture decks: L6 (and Patterson & Hennessy) wires the WB mux with =MemtoReg = 1= for Memory (=lw=) and =0= for ALU (=R-format=), as listed above. Some L7 slides (p47) draw the WB mux inputs swapped (=0= for Memory, =1= for ALU). Always inspect the =0=/=1= labels printed on the exam diagram's WB mux before filling in =MemtoReg=.
+Watch the =MemtoReg= polarity convention across lecture decks: L6 (and Patterson & Hennessy) wires the WB mux with ~MemtoReg = 1~ for Memory (=lw=) and =0= for ALU (=R-format=), as listed above. Some L7 slides (p47) draw the WB mux inputs swapped (=0= for Memory, =1= for ALU). Always inspect the =0= / =1= labels printed on the exam diagram's WB mux before filling in =MemtoReg=.
 
 * Hazard-free pipeline trace in MIPS
 
-The runnable block below initializes =$s0..$s6=, then executes four independent instructions (=I1..I4=) targeting disjoint destination registers =$t0..$t3= with zero hazards. The browser MIPS kernel runs instructions sequentially to compute the printed values, while the staircase table shows how a 5-stage hardware pipeline overlaps =I1..I4= across =n + k - 1 = 4 + 5 - 1 = 8= cycles.
+The runnable block below initializes =$s0..$s6=, then executes four independent instructions (=I1..I4=) targeting disjoint destination registers =$t0..$t3= with zero hazards. The browser MIPS kernel runs instructions sequentially to compute the printed values, while the staircase table shows how a 5-stage hardware pipeline overlaps =I1..I4= across ~n + k - 1 = 4 + 5 - 1 = 8~ cycles.
 
+#+EXERCISE: Verify 4-instruction hazard-free pipeline results
+#+CHECK: 17 42 28 15
 #+NAME: straight-line-pipe
 #+BEGIN_SRC mips
         .text
@@ -221,35 +223,35 @@ Exact 8-cycle hardware pipeline schedule for =I1..I4= once =I1= enters =IF= at C
 | =sub $t2, $s3, $s4= | - | -  | IF | ID  | EX  | MEM | WB | -  |
 | =or $t3, $s5, $s6= | -  | -  | -  | IF  | ID  | EX  | MEM | WB |
 
-At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2= in =EX=, =I3= in =ID=, =I4= in =IF=). On a non-pipelined 5-cycle processor, these four instructions would require =20= cycles instead of =8= (=2.5x= speedup for =n = 4=).
+At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2= in =EX=, =I3= in =ID=, =I4= in =IF=). On a non-pipelined 5-cycle processor, these four instructions would require =20= cycles instead of =8= (=2.5x= speedup for ~n = 4~).
 
 * Drill
 
 - *Q1.* A program mix has 30% =lw=, 15% =sw=, 15% =beq=, 5% =j=, and 35% R-type instructions. Compute =CPI_mc= on the 10-state multi-cycle MIPS processor and its speedup over a single-cycle processor whose clock is =5x= slower.
-- *Q2.* An unbalanced 5-stage datapath has stage delays =IF = 200 ps=, =ID = 150 ps=, =EX = 250 ps=, =MEM = 300 ps=, and =WB = 100 ps= (sum =1000 ps=). Pipeline registers add =t_reg = 20 ps= per stage. Compute =T_pipe=, single-instruction latency, steady-state throughput speedup, and total time for =n = 100= hazard-free instructions.
+- *Q2.* An unbalanced 5-stage datapath has stage delays ~IF = 200 ps~, ~ID = 150 ps~, ~EX = 250 ps~, ~MEM = 300 ps~, and ~WB = 100 ps~ (sum =1000 ps=). Pipeline registers add ~t_reg = 20 ps~ per stage. Compute =T_pipe=, single-instruction latency, steady-state throughput speedup, and total time for ~n = 100~ hazard-free instructions.
 - *Q3.* On Cycle 5 of =straight-line-pipe= above, which instruction's destination register sits in =MEM/WB=, which sits in =EX/MEM=, and which sits in =ID/EX=?
 - *Q4.* Why does =IR= require an explicit =IRWrite= control signal in the multi-cycle FSM (=S0=), whereas =A=, =B=, =MDR=, and =ALUOut= need no write-enable signals?
 - *Q5.* For =sw $t2, 16($s1)=, list the exact values of all 9 pipelined control bits in =ID/EX=, the 5 remaining bits in =EX/MEM=, and the 2 remaining bits in =MEM/WB=.
 - *Q6.* State the exact bit width of =ID/EX= without forwarding and with forwarding, and explain why the extra 5-bit field is required.
 
-** Worked answers
-
-- *A1.* =CPI_mc = 0.30*5 + 0.15*4 + 0.15*3 + 0.05*3 + 0.35*4 = 1.50 + 0.60 + 0.45 + 0.15 + 1.40 = 4.10=. Speedup = =(1 * 5T) / (4.10 * T) = 1.220x= (about 22.0% faster).
-- *A2.* =T_pipe = max(200, 150, 250, 300, 100) + 20 = 320 ps=. Single-instruction latency = =5 * 320 = 1600 ps=. Steady-state speedup = =1000 / 320 = 3.125x=. Total time for =n = 100= is =(100 + 5 - 1) * 320 = 104 * 320 = 33,280 ps = 33.28 ns=.
-- *A3.* At Cycle 5, =I1= is in =WB= (so =MEM/WB= holds =$t0=), =I2= is in =MEM= (so =EX/MEM= holds =$t1=), and =I3= is in =EX= (so =ID/EX= holds =rd = $t2= alongside =rt = $s4=).
-- *A4.* =IR= must hold the instruction bits across Steps 2 to 5 even when unified memory is read for data in =S3=; without =IRWrite = 0= after =S0=, data reads would overwrite =IR=. =A=, =B=, =MDR=, and =ALUOut= are consumed on the next cycle, so overwriting them every cycle never destroys live state.
-- *A5.* =ID/EX= (9 bits): =RegDst=X, ALUOp1=0, ALUOp0=0, ALUSrc=1, Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X=. =EX/MEM= (5 bits): =Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X=. =MEM/WB= (2 bits): =RegWrite=0, MemtoReg=X=.
+#+BEGIN_SOLUTION
+- *A1.* ~CPI_mc = 0.30*5 + 0.15*4 + 0.15*3 + 0.05*3 + 0.35*4 = 1.50 + 0.60 + 0.45 + 0.15 + 1.40 = 4.10~. Speedup = ~(1 * 5T) / (4.10 * T) = 1.220x~ (about 22.0% faster).
+- *A2.* ~T_pipe = max(200, 150, 250, 300, 100) + 20 = 320 ps~. Single-instruction latency = ~5 * 320 = 1600 ps~. Steady-state speedup = ~1000 / 320 = 3.125x~. Total time for ~n = 100~ is ~(100 + 5 - 1) * 320 = 104 * 320 = 33,280 ps = 33.28 ns~.
+- *A3.* At Cycle 5, =I1= is in =WB= (so =MEM/WB= holds =$t0=), =I2= is in =MEM= (so =EX/MEM= holds =$t1=), and =I3= is in =EX= (so =ID/EX= holds ~rd = $t2~ alongside ~rt = $s4~).
+- *A4.* =IR= must hold the instruction bits across Steps 2 to 5 even when unified memory is read for data in =S3=; without ~IRWrite = 0~ after =S0=, data reads would overwrite =IR=. =A=, =B=, =MDR=, and =ALUOut= are consumed on the next cycle, so overwriting them every cycle never destroys live state.
+- *A5.* =ID/EX= (9 bits): ~RegDst=X, ALUOp1=0, ALUOp0=0, ALUSrc=1, Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X~. =EX/MEM= (5 bits): ~Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X~. =MEM/WB= (2 bits): ~RegWrite=0, MemtoReg=X~.
 - *A6.* =147 bits= without forwarding (=32+32+32+32+5+5+9=); =152 bits= with forwarding, adding the 5-bit =rs= field (=Inst[25:21]=) so the EX-stage forwarding unit can compare =ID/EX.Rs= against =EX/MEM.WriteReg= and =MEM/WB.WriteReg=.
+#+END_SOLUTION
 
 * Common traps
 
-- *Expecting 5x speedup from multi-cycle*: cutting the clock by =5x= while =CPI= rises from =1= to =4.12= yields only =5 / 4.12 = 1.214x= speedup, not =5x=.
+- *Expecting 5x speedup from multi-cycle*: cutting the clock by =5x= while =CPI= rises from =1= to =4.12= yields only ~5 / 4.12 = 1.214x~ speedup, not =5x=.
 - *Confusing throughput with latency*: pipelining lifts steady-state throughput up to =k= times, but single-instruction latency stays unchanged (ideal) or gets *worse* once =t_reg= or unbalanced stages appear.
 - *Ignoring diminishing returns in deep pipelines*: adding stages reduces combinational delay per stage, but fixed =t_reg= eats a growing fraction of every cycle and inflates latency by =k * t_reg=.
-- *Forgetting the =k - 1= fill/drain cycles*: =n= instructions in a =k=-stage pipeline take =n + k - 1= cycles, not =n= cycles.
+- *Forgetting the =k - 1= fill/drain cycles*: =n= instructions in a ~k=-stage pipeline take =n + k - 1~ cycles, not =n= cycles.
 - *Reading =WriteReg= from =IF/ID=*: by Cycle 5, =IF/ID= holds an instruction three cycles younger; =WriteReg= must travel through =ID/EX=, =EX/MEM=, and =MEM/WB=.
 - *Forgetting =RD2= in =EX/MEM= or =rs= in =ID/EX=*: =sw= needs =RD2= (32 bits) in =MEM= to supply store data, and forwarding needs =rs= (5 bits) in =ID/EX= to detect RAW hazards.
-- *Ignoring =MemtoReg= mux polarity*: check the =0=/=1= labels on the exam's WB mux diagram instead of memorizing one polarity blindly.
+- *Ignoring =MemtoReg= mux polarity*: check the =0= / =1= labels on the exam's WB mux diagram instead of memorizing one polarity blindly.
 
 * Sources
 
