@@ -1,0 +1,383 @@
+#+TITLE: Start Here: From Bits to Silicon
+#+SUBTITLE: How ELEC2350 connects binary patterns, MIPS32 machine code, processor datapaths, and caches
+
+ELEC2350 (Introduction to Computer Organization and Design, HKUST, Fall 2026, Prof. Zhiyao XIE) traces a single causal chain from C source code to voltage transitions in silicon and back again. Every lecture, tutorial, lab, and homework in the semester occupies one link in that chain: representing data as bits, defining the MIPS32 hardware/software contract, measuring performance rigorously, building single-cycle and pipelined datapaths, and hiding main-memory latency behind caches.
+
+This opening guide gives you the full course map, the L1 architectural foundations, a side-by-side reference between this site's live MIPS32 kernel and HKUST's DrMIPS lab simulator, three runnable assembly tours, and the marking rules that protect partial credit on the December 18 final exam.
+
+* The five-act arc and curriculum map
+
+The semester progresses through five acts. Each act locks in the interface or constraint that the next act implements or optimizes.
+
+- *Act 1, Representation:* how fixed-width bit strings encode unsigned integers, signed two's complement integers, ASCII text, and IEEE 754 single-precision floating-point values, plus how integer and floating-point arithmetic detect overflow.
+- *Act 2, ISA Contract:* how MIPS32 exposes 32 registers, byte-addressed memory, alignment, endianness, branches, loops, 32-bit R/I/J machine encodings, and procedure stack frames.
+- *Act 3, Performance:* how the Iron Law (=CPU Time = IC * CPI * T_clk=), weighted average CPI, Amdahl's Law, benchmark means, and the Power Wall quantify hardware trade-offs.
+- *Act 4, Processor Implementation:* how combinational gates, sequential state elements, single-cycle control and fault analysis, multi-cycle execution, and a 5-stage pipeline with forwarding and stalls execute MIPS32 instructions in hardware.
+- *Act 5, Memory Hierarchy:* how spatial and temporal locality allow small on-die SRAM caches to serve most accesses, how tag/index/offset bits map addresses, and how miss penalties set AMAT (average memory access time).
+
+** Fourteen-page curriculum map table
+
+Every page in this site aligns to specific ELEC2350 lectures (L0-L8 and LX), tutorials (T1-T9), DrMIPS labs (Labs 1-4), and homeworks (HW1-HW2).
+
+| Act | Guide | Lectures | Tutorials | Labs | Homeworks / Prep |
+|-----+-------+----------+-----------+------+------------------|
+| 0 | Start Here | L0, L1 | -- | -- | -- |
+| 1 | Number Systems, Two's Complement, and Integer Arithmetic | L2 | T1 | -- | ExtraEx1 |
+| 2 | MIPS ISA: Registers, Arithmetic, Shifts, and Bitwise Ops | L3 | T2 | Lab 1 | HW1 Q3-Q4 |
+| 2 | Memory, Byte Addressing, Alignment, and Endianness | L3 | T2-T3 | -- | HW1 Q1b, Q8 |
+| 2 | Branches, Loops, and Translating C to MIPS | L3 | T3 | -- | HW1 Q1, Q5 |
+| 2 | Machine Code Encoding, Decoding, and Addressing Modes | L3 | T4 | Lab 2 | HW1 Q2 |
+| 2 | Procedures, Stack Frames, and Recursion | L3 | T6 | -- | -- |
+| 1 | Multiplication, Division, and IEEE 754 Floating Point | L4 | T5 | -- | HW1 Q6-Q7 |
+| 3 | CPU Performance, CPI, and Amdahl's Law | L5 | -- | -- | HW1 Q8, HW2 Q4, ExtraEx1 |
+| 4 | Digital Logic Foundations: Gates, Timing, and FSMs | LX | -- | -- | -- |
+| 4 | The Single-Cycle Processor: Datapath, Control, and Faults | L6 | T7-T8 | Lab 3 | HW2 Q1, Q3 |
+| 4 | Multi-Cycle Execution and the 5-Stage Pipeline | L7 | T9 | -- | HW2 Q4 |
+| 4 | Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs | L7 | T9 | Lab 4 | HW2 Q2, Q5 |
+| 5 | Memory Hierarchy (Caches) and the Finals Exam Gym | L8, P&H 5.1-5.3 | -- | -- | Finals Prep |
+
+** Seven-day pre-final study schedule (Dec 11 to Dec 17, 2026)
+
+Work through the 14 guides in seven focused blocks leading up to the December 18, 2026 final exam. Reserve the last day for timed full-exam simulation under strict marking discipline rather than passive rereading.
+
+| Date | Focus Block | Guides Covered | Active Practice Target |
+|------+-------------+----------------+------------------------|
+| Dec 11 | Bits, Integers, and IEEE 754 | Start Here, Number Systems, Mul/Div/Float | Re-solve T1, T5, ExtraEx1, HW1 Q6-Q7 by hand |
+| Dec 12 | Core MIPS, Memory, and Control Flow | MIPS ISA, Memory/Endianness, Branches/Loops | Trace Lab 1, T2-T3, HW1 Q1/Q3-Q5 without a simulator |
+| Dec 13 | Encoding and Stack Frames | Machine Encoding, Procedures/Stack | Hand-encode Lab 2 and HW1 Q2; draw T6 stack frames |
+| Dec 14 | Performance and Digital Logic | Performance/Amdahl, Digital Logic (LX) | Drill L5 CPI/Amdahl/Power and HW1 Q8 |
+| Dec 15 | Single-Cycle Datapath and Faults | Single-Cycle Processor | Trace Lab 3, T7-T8, HW2 Q1/Q3 control and stuck-at faults |
+| Dec 16 | Pipelining, Hazards, and DrMIPS | Multi-Cycle/Pipeline, Hazards/DrMIPS | Draw T9, Lab 4, HW2 Q2/Q4/Q5 cycle diagrams |
+| Dec 17 | Caches and Timed Final Simulation | Memory Hierarchy and Finals Exam Gym | Timed 2-hour mixed mock covering all 5 exam shapes |
+
+* Layers of abstraction and the ISA contract
+
+Modern processors pack billions of transistors onto a fingernail-sized die. Engineers manage that scale by stacking seven strict abstraction layers so each layer relies on the contract below it without exposing lower-level physics.
+
+- *Application:* high-level source code written in C or Python over named variables, arrays, and functions.
+- *Compiler:* translator that lowers high-level statements into assembly instructions tailored to a target instruction set.
+- *Assembler:* translator that converts assembly mnemonics and labels into fixed-width 32-bit binary machine instructions and static data bytes.
+- *ISA (Instruction Set Architecture):* the formal hardware/software contract defining programmer-visible registers, byte-addressed memory, instruction semantics, and binary encodings.
+- *Microarchitecture:* the concrete hardware organization (single-cycle, multi-cycle, or 5-stage pipelined datapath plus caches) that implements the ISA.
+- *Digital Logic:* combinational gates (AND, OR, NOT, adders, multiplexers) and sequential state elements (D flip-flops, registers, finite-state machines).
+- *Transistors:* physical CMOS field-effect switches operating on discrete supply voltages.
+
+The ISA is the boundary where software meets silicon. Two processors with completely different microarchitectures execute the exact same MIPS32 binary as long as both honor the MIPS32 ISA contract. Changing the microarchitecture alters clock period and CPI without rewriting compiled programs.
+
+** Von Neumann stored-program principle
+
+Every general-purpose computer studied in ELEC2350 obeys the *von Neumann stored-program principle*: instructions and data reside in the same byte-addressed memory and are both encoded as binary bit patterns. Hardware memory cells carry no hidden type tags.
+
+Consider the 32-bit word =0x01095021=. When the processor fetches that word via the =PC= (Program Counter, the register holding the byte address of the current instruction), the control unit decodes it as =addu $t2, $t0, $t1=. When a program loads that same word with =lw= for arithmetic, it represents the integer =0d17387553=. When passed to a byte routine, it is four raw bytes (=0x01=, =0x09=, =0x50=, =0x21=). Interpretation is convention, decided by which instruction reads the address.
+
+** Abstraction stack and fetch-decode-execute loop
+
+The left column shows the seven abstraction layers with the ISA contract dividing software from hardware. The right column shows the repeating hardware loop that executes every stored instruction.
+
+#+NAME: stack-and-loop
+#+BEGIN_SRC diagram
+  ABSTRACTION STACK                       FETCH-DECODE-EXECUTE LOOP
+  +----------------------------+          +----------------------------+
+  | Application (C / Python)   |          | 1. FETCH                   |
+  +-------------+--------------+          |    IR <- Mem[PC]           |
+                v                         |    PC <- PC + 4            |
+  +----------------------------+          +-------------+--------------+
+  | Compiler (C -> MIPS asm)   |                        v
+  +-------------+--------------+          +----------------------------+
+                v                         | 2. DECODE                  |
+  +----------------------------+          |    Read opcode & registers |
+  | Assembler (asm -> 32-bit)  |          |    Generate control signals|
+  +-------------+--------------+          +-------------+--------------+
+                v                                       v
+  ==== ISA CONTRACT (MIPS32) ===          +----------------------------+
+                v                         | 3. EXECUTE / MEM / WB      |
+  +----------------------------+          |    ALU op, branch, or      |
+  | Microarchitecture          |          |    load/store; write reg   |
+  | (Datapath, Pipeline, Cache)|          +-------------+--------------+
+  +-------------+--------------+                        |
+                v                                       |
+  +----------------------------+                        |
+  | Digital Logic (Gates, FSM) |          +-------------+--------------+
+  +-------------+--------------+          | Repeat with updated PC     |
+                v                         +----------------------------+
+  +----------------------------+
+  | Transistors (0 V / 1.8 V)  |
+  +----------------------------+
+#+END_SRC
+
+* Inside a modern digital computer
+
+A *digital electronic computer* represents information using two discrete voltage levels rather than continuous analog signals. In modern CMOS logic, =0 V= represents binary =0= and =1.8 V= represents binary =1=. Discrete voltage bands provide noise margin so signals restore cleanly through cascades of logic gates.
+
+Every computer system decomposes into five universal architectural components (L1):
+
+- *Processor (CPU):* executes instructions, runs arithmetic and bitwise operations in the ALU (Arithmetic Logic Unit), and holds active operands in registers.
+- *Memory:* stores both instructions and data across volatile and non-volatile tiers. An HDD (hard disk drive) or SSD belongs to the Memory component as secondary storage, not to I/O.
+- *Control:* decodes each fetched instruction and asserts the control signals that direct multiplexers, ALU operations, register writes, and memory reads or writes.
+- *Interconnection:* buses and on-chip interconnects that carry addresses, data words, and control lines among CPU, Memory, and I/O.
+- *I/O (Input/Output):* peripheral interfaces connecting the machine to external devices such as keyboards, displays, sensors, and network links.
+
+The *power supply* sits outside these five architectural boxes. It delivers electrical power to the circuits rather than processing, storing, or transporting information.
+
+** Moore's Law and the Power Wall
+
+*Moore's Law* observes that the number of transistors integrated on a single chip doubles roughly every two years. Two concrete silicon benchmarks from L1 illustrate this density:
+
+- *Intel Core i7-5960X:* 2.6 billion transistors on a 17.6 by 20.2 mm^2 die.
+- *Apple A13:* 8.5 billion transistors on a 98 mm^2 die built on a 7 nm process.
+
+For thirty years, shrinking transistors let architects raise clock frequencies generation after generation. Around the mid-2000s, single-core frequency scaling hit the *Power Wall*: dynamic switching power scales with capacitive load, supply voltage squared, and clock frequency (=P = C * V^2 * f=). Once supply voltage could no longer fall without severe leakage current, raising frequency caused heat density to exceed air-cooling limits.
+
+Architects bypassed the Power Wall through *parallelism* at two levels:
+
+- *Instruction-level parallelism (pipelining):* overlapping the Fetch, Decode, Execute, Memory, and Writeback stages of five consecutive instructions inside one processor core.
+- *Thread-level parallelism (multicore):* placing multiple independent cores on one die so throughput scales without raising clock rate.
+
+** The memory hierarchy pyramid
+
+No single memory technology is simultaneously single-cycle fast, gigabytes large, and inexpensive per byte. Computers therefore arrange storage into a four-tier *memory hierarchy pyramid*:
+
+#+NAME: memory-pyramid
+#+BEGIN_SRC diagram
+                     /\
+                    /  \          Registers   (~1 cycle, 32 x 32 bits)
+                   /----\
+                  / SRAM \        L1/L2 Cache (on CPU die, ~1-10 cycles)
+                 /--------\
+                /   DRAM   \      Main Memory (off-die, ~50-200 cycles)
+               /------------\
+              /  SSD / HDD   \    Secondary   (non-volatile, ms-us range)
+             /----------------\
+  Faster, smaller, costlier/byte  <------>  Slower, larger, cheaper/byte
+#+END_SRC
+
+- *Registers:* 32 general-purpose 32-bit registers inside the CPU core, read and written within one clock cycle.
+- *Cache (SRAM):* fast Static RAM built directly on the CPU die to capture recently accessed instructions and data.
+- *Main Memory (DRAM):* high-capacity Dynamic RAM off the CPU die that holds active programs and data structures.
+- *Disk (SSD / HDD):* non-volatile secondary storage providing terabytes of capacity at orders-of-magnitude higher latency.
+
+* How this interactive notebook works
+
+Every executable block across these 14 guides runs in your browser on a *fresh machine*. Register contents and memory mutations never leak from one block to another, so you can edit, experiment, and reset any example independently.
+
+Two live execution kernels power the site:
+
+- *MIPS32 kernel (=mips=):* an in-browser MIPS32 interpreter with five live views: Registers (all 32 registers plus =PC=), Program Listing (addresses, 32-bit hex encodings, and disassembled instructions), =.data= Hexdump (byte-level memory inspector), Console (syscall output), and debugger controls (gutter breakpoints, *Step*, and *Run*).
+- *C kernel (=c=):* clang/LLVM 22 compiled to WebAssembly (wasm), used to verify C-to-MIPS translations, bitwise shifts, IEEE 754 layouts, and performance formulas side by side.
+
+Every normal MIPS32 block must terminate with =li $v0, 10= followed by =syscall=. The browser kernel supports exactly four syscalls (requested by loading the service code into =$v0= and the argument into =$a0=):
+
+- *Syscall 1:* print the signed 32-bit integer in =$a0=.
+- *Syscall 4:* print the NUL-terminated ASCII string starting at byte address =$a0=.
+- *Syscall 10:* halt execution cleanly.
+- *Syscall 11:* print the single ASCII character in the lowest byte of =$a0=.
+
+** DrMIPS vs browser MIPS32 kernel
+
+HKUST Labs 1-4 run in DrMIPS (=DrMIPS_ELEC2350.jar=), a visual datapath and pipeline simulator. Keep this comparison table open when moving between this site and the lab computers so address differences never surprise you.
+
+| Feature | Browser MIPS32 Kernel (this site) | DrMIPS (=DrMIPS_ELEC2350.jar=, Labs 1-4) |
+|---------+-----------------------------------+------------------------------------------|
+| =.text= base address | =0x00400000= (SPIM/MARS standard) | =0x00000000= (instruction memory starts at 0) |
+| =.data= base address | =0x10010000= (use =la= to get base) | =0x00000000= (=lw $t0, 8($0)= reads 3rd word) |
+| Initial =$sp= | =0x7fffeffc= | Configured by simulator memory size |
+| Execution controls | Click *Run*, *Step*, or gutter breakpoint | =F3= Assemble, =F7= Step single cycle |
+| Syscalls | =1= (int), =4= (str), =10= (exit), =11= (char) | Focuses on register/memory inspection, no console I/O |
+| Pipeline visualization | Architectural state (Registers, Listing, Hexdump) | Live datapath wires + Assembled tab stage colors |
+| Lab CPU profiles | Single architectural MIPS32 model | Lab 3: =unicycle.cpu=; Lab 4: =pipeline-no-hazard-detection.cpu=, =pipeline-hazard-detection-no-forwarding.cpu=, =pipeline.cpu= |
+
+In DrMIPS Lab 4, the *Assembled* tab highlights each instruction in flight using five fixed stage colors: *blue* for IF (Instruction Fetch), *green* for ID (Instruction Decode), *yellow* for EX (Execute), *red* for MEM (Memory), and *magenta* for WB (Writeback). Reading those five color bands downward across cycles gives you the exact pipeline execution diagram tested on HW2 and the final exam.
+
+** DrMIPS lab checklist
+
+Follow these five checks during Labs 1-4 to avoid silent grading errors:
+
+- Always press =F3= (Assemble) after every source edit before pressing =F7= (Step); stepping without re-assembling executes the old binary.
+- Check the number-format dropdown (Decimal, Hexadecimal, Binary, Signed) in the Registers and Data Memory tabs before copying any value into your lab sheet.
+- Confirm the active =.cpu= profile in the title bar before recording cycle counts (=unicycle.cpu= for Lab 3; the exact requested pipeline profile for Lab 4).
+- Remember that DrMIPS maps =.data= at =0x00000000=, so =lw $t0, 8($0)= reads the third 4-byte word (byte offset =8=), whereas in this browser kernel you load the label address with =la= first.
+- Reset the simulation before rerunning after a trace so leftover register or memory values from an earlier run do not skew your observation.
+
+** Block 1: hello-machine
+
+This first program places a NUL-terminated string in =.data=, computes =23 + 50 = 73= in registers, prints the label and integer sum, emits a newline, and exits cleanly.
+
+#+NAME: hello-machine
+#+BEGIN_SRC mips
+.data
+msg:    .asciiz "ELEC2350 sum = "   # NUL-terminated string at 0x10010000
+
+.text
+main:
+        li      $t0, 23             # load integer 23 into $t0
+        li      $t1, 50             # load integer 50 into $t1
+        addu    $t2, $t0, $t1       # $t2 = 23 + 50 = 73 (0x00000049)
+
+        li      $v0, 4              # syscall 4: print NUL string
+        la      $a0, msg            # $a0 = 0x10010000 (address of msg)
+        syscall                     # writes "ELEC2350 sum = "
+
+        li      $v0, 1              # syscall 1: print signed integer
+        addu    $a0, $t2, $zero     # copy $t2 (73) into argument $a0
+        syscall                     # writes "73"
+
+        li      $v0, 11             # syscall 11: print ASCII character
+        li      $a0, 10             # 10 is ASCII newline
+        syscall                     # ends the output line
+
+        li      $v0, 10             # syscall 10: terminate program
+        syscall
+#+END_SRC
+
+#+RESULTS:
+: ELEC2350 sum = 73
+
+After clicking *Run*, verify three panels to link source syntax to live machine state:
+
+- *Registers panel:* check that =$t0 = 0x00000017= (=0d23=), =$t1 = 0x00000032= (=0d50=), =$t2 = 0x00000049= (=0d73=), and =$v0 = 0x0000000a= (=0d10=).
+- *Program Listing panel:* confirm =.text= begins at =0x00400000= and observe how pseudo-instructions like =la $a0, msg= expand into native 32-bit instructions (=lui= plus =ori=).
+- *Data Hexdump panel:* inspect address =0x10010000= and locate the ASCII bytes =45 4c 45 43= (="ELEC"=) followed by the remaining characters and the terminating =00= NUL byte (16 bytes total).
+
+** Block 2: zero-and-pc
+
+In MIPS32, register =$zero= (register number =0=) is hardwired to =0x00000000= in hardware. Writing to =$zero= does not trap; the write is discarded. Meanwhile, every native MIPS32 instruction occupies exactly 4 bytes (32 bits), so straight-line execution increments =PC= by =4= on every instruction.
+
+#+NAME: zero-and-pc
+#+BEGIN_SRC mips
+.text
+main:
+        addi    $zero, $zero, 99    # 0x00400000: write to $zero is discarded
+        li      $t0, 42             # 0x00400004: $t0 = 42 (0x0000002a)
+        addu    $a0, $zero, $t0     # 0x00400008: $a0 = 0 + 42 = 42
+        li      $v0, 1              # 0x0040000c: syscall 1 (print int)
+        syscall                     # 0x00400010: prints "42"
+
+        li      $v0, 11             # 0x00400014: syscall 11 (print char)
+        li      $a0, 32             # 0x00400018: ASCII 32 is space
+        syscall                     # 0x0040001c: prints " "
+
+        li      $v0, 1              # 0x00400020: syscall 1 (print int)
+        addu    $a0, $zero, $zero   # 0x00400024: $a0 = $zero (still 0)
+        syscall                     # 0x00400028: prints "0"
+
+        li      $v0, 11             # 0x0040002c: syscall 11 (print char)
+        li      $a0, 10             # 0x00400030: ASCII 10 is newline
+        syscall                     # 0x00400034: ends the output line
+
+        li      $v0, 10             # 0x00400038: syscall 10 (exit)
+        syscall                     # 0x0040003c: halts the machine
+#+END_SRC
+
+#+RESULTS:
+: 42 0
+
+Step through this block rather than running straight to the end:
+
+- Click the gutter on =addi $zero, $zero, 99= (=0x00400000=) to place a breakpoint, then click *Run*.
+- Confirm =PC = 0x00400000= and =$zero = 0x00000000= before stepping.
+- Press *Step* once: =PC= advances by 4 bytes to =0x00400004=, and =$zero= stays =0x00000000= despite adding =99=.
+- Press *Step* twice more: watch =PC= step through =0x00400008= and =0x0040000c= as =$t0= and =$a0= load =0x0000002a= (=0d42=).
+- Click *Run* to finish and verify Console prints =42 0=.
+
+** Block 3: memory-and-branch-tour
+
+This third program tours =.data=, =.text=, load/store addressing, conditional branching, and memory writeback in one short run. It loads two words from =.data=, checks whether they are equal with =beq=, computes their sum, stores the result back to =.data=, reloads it from memory, and prints the value.
+
+#+NAME: memory-and-branch-tour
+#+BEGIN_SRC mips
+.data
+val_a:  .word   18                  # 0x10010000: first word = 18 (0x00000012)
+val_b:  .word   27                  # 0x10010004: second word = 27 (0x0000001b)
+result: .word   0                   # 0x10010008: destination slot for sum
+tag:    .asciiz "stored sum = "     # 0x1001000c: output label
+
+.text
+main:
+        la      $s0, val_a          # $s0 = 0x10010000 (base of .data)
+        lw      $t0, 0($s0)         # $t0 = Mem[0x10010000] = 18
+        lw      $t1, 4($s0)         # $t1 = Mem[0x10010004] = 27
+
+        beq     $t0, $t1, equal     # 18 != 27, so branch is not taken
+        addu    $t2, $t0, $t1       # $t2 = 18 + 27 = 45 (0x0000002d)
+        j       store_it            # jump over the equal block
+
+equal:
+        sll     $t2, $t0, 1         # if equal, double $t0
+
+store_it:
+        sw      $t2, 8($s0)         # Mem[0x10010008] = 45 (result)
+        lw      $t3, 8($s0)         # reload from memory to verify store
+
+        li      $v0, 4              # syscall 4: print label
+        la      $a0, tag            # $a0 = 0x1001000c
+        syscall
+
+        li      $v0, 1              # syscall 1: print stored integer
+        addu    $a0, $t3, $zero     # $a0 = 45
+        syscall
+
+        li      $v0, 11             # syscall 11: print newline
+        li      $a0, 10
+        syscall
+
+        li      $v0, 10             # syscall 10: exit
+        syscall
+#+END_SRC
+
+#+RESULTS:
+: stored sum = 45
+
+Inspect what changed after *Run*:
+
+- *Data Hexdump panel:* at =0x10010008= (word offset =8= from =val_a=), the initial =00 00 00 00= has been overwritten with =2d 00 00 00= (little-endian =0x0000002d = 0d45=).
+- *Registers panel:* =$s0 = 0x10010000=, =$t0 = 0x00000012=, =$t1 = 0x0000001b=, =$t2 = 0x0000002d=, and =$t3 = 0x0000002d=.
+- *DrMIPS comparison:* in DrMIPS, where =.data= starts at =0x00000000=, the same three memory accesses would be written =lw $t0, 0($0)=, =lw $t1, 4($0)=, and =sw $t2, 8($0)= without needing =la $s0, val_a=.
+
+* The five ELEC2350 exam shapes and marking discipline
+
+ELEC2350 homeworks, quizzes, and final exams draw repeatedly from five problem shapes. Identifying the shape on sight tells you which formula, table, or diagram to set up immediately.
+
+- *Convert:* translate values among decimal, binary, hexadecimal, signed two's complement, and IEEE 754 single-precision floating point, and detect signed or unsigned overflow.
+- *Encode and Decode:* convert MIPS32 instructions to 32-bit R/I/J-format hex machine words and disassemble hex words back to assembly, including PC-relative branch offsets and jump targets.
+- *Trace:* hand-execute a MIPS32 loop or recursive function, recording final register values, =$sp= movements, saved stack words, and updated =.data= words.
+- *Datapath, Pipeline Timing, and Faults:* fill control-signal tables, compute single-cycle critical-path delays, diagnose stuck-at-0 or stuck-at-1 hardware faults, and draw 5-stage pipeline cycle diagrams with forwarding paths and load-use stalls.
+- *Evaluate:* compute CPU execution time (=IC * CPI * T_clk=), weighted average CPI, Amdahl's Law speedups and ceilings, dynamic power ratios, cache tag/index/offset splits, hit rates, and AMAT.
+
+** Marking discipline
+
+Graders award substantial partial credit when your intermediate steps are explicit and deduct marks when notation is ambiguous. Lock in these five habits from week 1:
+
+- *Explicit base prefixes:* always prefix numbers when bases mix, writing =0d15=, =0x0F=, and =0b1111= instead of bare =15= or =1111=.
+- *Full eight-hex-digit PC addresses:* write instruction and memory addresses with all 8 hex digits (=0x00400008=, never shortened to =400008=).
+- *Five-bit binary register numbers:* when encoding R-type or I-type instructions, write every =rs=, =rt=, and =rd= register number as an explicit 5-bit binary field (for example, =$t0 = 8 = 0b01000=).
+- *Show every intermediate step:* display bit-field groupings, sign extensions, formula substitutions, and intermediate cycle counts before boxing the final result.
+- *Check =PC + 4= on every branch:* MIPS branch target addresses are computed relative to =PC + 4= (=Target = (PC + 4) + (sign_ext(imm16) << 2)=), never relative to =PC=. Re-check =PC + 4= before finalizing any branch offset or target.
+
+* Drill
+
+Work through these six checks before moving to Number Systems, Two's Complement, and Integer Arithmetic.
+
+- Edit =hello-machine= so it computes =100 + 2350=. What exact line appears in Console, and what 8-hex-digit value appears in =$t2=? *Answer:* Console prints =ELEC2350 sum = 2450=, and =$t2 = 0x00000992=.
+- Count the exact number of bytes occupied by ="ELEC2350 sum = "= (including its NUL terminator) starting at =0x10010000= in =hello-machine=. *Answer:* 15 printable characters plus 1 NUL byte (=0x00=) = 16 bytes (=0x10010000= through =0x1001000F=).
+- In =memory-and-branch-tour=, change =val_b= from =27= to =18= and trace which branch runs. *Answer:* =beq $t0, $t1, equal= is taken, =sll $t2, $t0, 1= computes =36= (=0x00000024=), and Console prints =stored sum = 36=.
+- Classify an SSD and a power supply under the five architectural computer components from L1. *Answer:* SSD belongs to *Memory* (secondary storage), not I/O; the power supply is outside the five architectural components.
+- State the difference between the ISA and microarchitecture in one sentence. *Answer:* The ISA is the programmer-visible contract (registers, instructions, memory model), while microarchitecture is the internal hardware implementation (single-cycle, pipeline, caches) that executes that ISA.
+- In DrMIPS Lab 4, an instruction is highlighted in *yellow* in the Assembled tab. Which pipeline stage is it occupying? *Answer:* EX (Execute).
+
+* Common traps
+
+- *Classifying HDD or SSD as I/O:* in ELEC2350 L1, secondary storage belongs to the *Memory* component, not I/O.
+- *Forgetting to press F3 in DrMIPS:* editing assembly in DrMIPS without pressing =F3= (Assemble) runs the previous binary.
+- *Omitting base prefixes on exams:* writing bare =100= when mixing binary, hex, and decimal loses marks; always write =0b100=, =0x100=, or =0d100=.
+- *Assuming =.data= starts at =0x00000000= everywhere:* DrMIPS maps =.data= at =0x00000000=, while MARS/SPIM and this browser kernel map =.data= at =0x10010000=.
+- *Forgetting =li $v0, 10= / =syscall=:* every normal MIPS32 block in this notebook must terminate explicitly with syscall 10.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Introduction to Computer Organization and Design, Fall 2026, Prof. Zhiyao XIE):
+- Lecture 0 & Lecture 1: Course Logistics, Five Components, Abstraction Layers, Moore's Law, Power Wall
+- DrMIPS Manual (DrMIPS_ELEC2350_Manual_v3.pdf) and Labs 1-4 CPU profiles
+- Homework 1 & Homework 2 Marking Discipline and Exam Format
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Chapter 1
+#+END_SRC

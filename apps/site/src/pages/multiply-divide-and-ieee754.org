@@ -1,0 +1,510 @@
+#+TITLE: Multiplication, Division, and IEEE 754 Floating Point
+#+SUBTITLE: Shift-and-add hardware, HI/LO registers, IEEE 754 bit layouts, special values, and FP arithmetic
+
+Addition and subtraction finish in a single ALU pass, so a 32-bit processor completes them in one cycle. Multiplication and division produce double-width products or quotient-remainder pairs, requiring multi-step shift-and-add datapaths and dedicated =HI= and =LO= registers. Floating-point hardware extends integer arithmetic to real numbers by packing a sign, a biased exponent, and a normalized binary fraction into 32 or 64 bits under IEEE 754.
+
+* Integer multiplication hardware
+
+** Paper-and-pencil binary multiply
+
+Multiplying an =N=-bit multiplicand by an =M=-bit multiplier produces a product up to ~N + M~ bits wide. For 32-bit MIPS operands, the full product requires 64 bits. In binary, each multiplier bit is either =0= or =1=, so every partial product is either zero or a left-shifted copy of the multiplicand. Summing those shifted copies yields the final product.
+
+Because hardware adders operate on two operands at a time rather than summing 32 rows simultaneously, a sequential multiplier accumulates partial products into a running Product register across 32 clock cycles.
+
+** Baseline 64-bit sequential multiplier
+
+The baseline sequential multiplier uses a 64-bit Multiplicand register (loaded in the lower 32 bits), a 64-bit ALU, a 64-bit Product register initialized to =0=, and a 32-bit Multiplier register. Each of the 32 iterations tests bit 0 of the Multiplier, conditionally adds the Multiplicand into Product, shifts Multiplicand left by 1, and shifts Multiplier right by 1. At 4 to 5 micro-operations per iteration, a 32-bit multiply takes 128 to 160 steps.
+
+#+NAME: seq-mult-diagram
+#+BEGIN_SRC diagram
+  +------------------------------+      +------------------+
+  |  64-bit Multiplicand (<< 1)  |      | 32-bit Multiplier|
+  +--------------+---------------+      |     (>> 1)       |
+                 |                      +--------+---------+
+                 v                               | bit 0
+            +----------+                         v
+            |64-bit ALU| <--- write enable --- [Control]
+            +----+-----+
+                 |
+                 v
+  +------------------------------+
+  |     64-bit Product (init 0)  |
+  +------------------------------+
+#+END_SRC
+
+Tracing 4-bit unsigned ~2 * 3 = 6~ (multiplicand =0010=, multiplier =0011=) shows the baseline register state after each iteration.
+
+| Iter | Multiplier | Multiplicand | Action | Product |
+|------+------------+--------------+----------------------+-------------|
+| 0 | =0011= | =0000 0010= | init | =0000 0000= |
+| 1 | =0001= | =0000 0100= | ~bit0=1~: add, shift | =0000 0010= |
+| 2 | =0000= | =0000 1000= | ~bit0=1~: add, shift | =0000 0110= |
+| 3 | =0000= | =0001 0000= | ~bit0=0~: shift only | =0000 0110= |
+| 4 | =0000= | =0010 0000= | ~bit0=0~: shift only | =0000 0110= |
+
+Half of the 64-bit Multiplicand register and half of the 64-bit ALU sit idle on every cycle because the nonzero bits of the multiplicand span only 32 bits.
+
+** Refined 32-bit ALU multiplier and 4-bit trace
+
+The refined multiplier halves the ALU width to 32 bits and eliminates the separate Multiplier register. Load the 32-bit multiplier into the lower half of the 64-bit Product register and initialize the upper half to =0=. On each iteration:
+
+- Test the least-significant bit ~Product[0]~.
+- If ~Product[0] == 1~, add the 32-bit Multiplicand into the upper 32 bits of Product (keeping any carry-out bit for the shift).
+- Shift the entire 64-bit Product register right by 1 bit.
+- Repeat for =N= iterations (=32= for MIPS, =4= for 4-bit operands).
+
+#+NAME: refined-mult-diagram
+#+BEGIN_SRC diagram
+  +-------------------+
+  |32-bit Multiplicand|
+  +---------+---------+
+            |
+            v
+       +----------+          write upper 32
+       |32-bit ALU| <----------------------- [Control]
+       +----+-----+                              ^
+            |                                    | bit 0
+            v                                    |
+  +--------------------+-----------------+-------+
+  |  Upper 32 (init 0) | Lower 32 (Mult) | (>> 1)
+  +--------------------+-----------------+
+              64-bit Product
+#+END_SRC
+
+Tracing 4-bit unsigned ~6 * 5 = 30~ (multiplicand =0110=, multiplier =0101=) through all 4 iterations shows how the multiplier shifts out of the lower half as the product builds from the top down.
+
+| Iter | Step | Test LSB | Upper half | Lower half | 8-bit Product |
+|------+--------------+----------+------------+------------+---------------|
+| 0 | init | - | =0000= | =0101= | =0000_0101= |
+| 1a | add =0110= | =1= | =0110= | =0101= | =0110_0101= |
+| 1b | shift right | - | =0011= | =0010= | =0011_0010= |
+| 2a | no add | =0= | =0011= | =0010= | =0011_0010= |
+| 2b | shift right | - | =0001= | =1001= | =0001_1001= |
+| 3a | add =0110= | =1= | =0111= | =1001= | =0111_1001= |
+| 3b | shift right | - | =0011= | =1100= | =0011_1100= |
+| 4a | no add | =0= | =0011= | =1100= | =0011_1100= |
+| 4b | shift right | - | =0001= | =1110= | =0001_1110= |
+
+Reading the final 8-bit register gives ~0001_1110_2 = 16 + 8 + 4 + 2 = 30~.
+
+** Signed multiplication
+
+The sign-magnitude hardware strategy converts both operands to unsigned magnitudes before invoking the unsigned multiplier:
+
+- Record the output sign as ~sign(A) XOR sign(B)~.
+- Negate any negative operand (two's complement) to obtain a positive 32-bit magnitude.
+- Run the 32-bit unsigned multiplier to produce a 64-bit magnitude product.
+- If the recorded output sign is =1=, take the 64-bit two's complement of the product.
+
+Booth's algorithm avoids pre-conversion and post-negation by scanning overlapping pairs of multiplier bits ~(bit_i, bit_{i-1})~ with an implicit ~bit_{-1} = 0~. Because a run of ones such as ~01110~ equals ~10000 - 00010~, Booth replaces the entire run with one subtraction at the start and one addition at the end, then shifts the Product register arithmetically right to preserve the sign bit.
+
+| =bit_i= | =bit_{i-1}= | Transition | Action on upper half of Product |
+|---------+-------------+------------------+---------------------------------|
+| =0= | =0= | middle of zeros | no-op, arithmetic shift right |
+| =1= | =0= | start of ones | subtract Multiplicand, shift |
+| =1= | =1= | middle of ones | no-op, arithmetic shift right |
+| =0= | =1= | end of ones | add Multiplicand, shift |
+
+* Integer division hardware
+
+** Division identity and restoring algorithm
+
+Integer division satisfies the identity ~Dividend = Quotient * Divisor + Remainder~, with ~0 <= Remainder < Divisor~ for unsigned operands.
+
+The baseline restoring divider uses a 64-bit Divisor register (32-bit divisor loaded into the upper half), a 64-bit Remainder register initialized to the 32-bit Dividend in its lower half, a 64-bit ALU, and a 32-bit Quotient register cleared to =0=. On each of 33 iterations (for 32-bit operands):
+
+- Subtract Divisor from Remainder and write the difference into Remainder.
+- If ~Remainder >= 0~, shift Quotient left by 1 and set its new LSB to =1=.
+- If ~Remainder < 0~, restore Remainder by adding Divisor back, then shift Quotient left by 1 and set its new LSB to =0=.
+- Shift the Divisor register right by 1.
+
+#+NAME: restoring-div-diagram
+#+BEGIN_SRC diagram
+  +------------------------------+      +------------------+
+  |    64-bit Divisor (>> 1)     |      | 32-bit Quotient  |
+  +--------------+---------------+      |     (<< 1)       |
+                 |                      +--------+---------+
+                 v                               ^
+            +----------+                         | set LSB 0/1
+            |64-bit ALU| <--- sub / restore -- [Control]
+            +----+-----+                         ^
+                 |                               | sign bit
+                 v                               |
+  +------------------------------+---------------+
+  |  64-bit Remainder (init Div) |
+  +------------------------------+
+#+END_SRC
+
+** Refined 32-bit ALU divider and 4-bit trace
+
+Like the refined multiplier, the refined divider cuts the ALU to 32 bits and merges the Quotient and Remainder into a single 64-bit register. Load the Dividend into the lower half and =0= into the upper half. On each of =N= iterations (=32= for MIPS, =4= for 4-bit operands):
+
+- Shift the entire 64-bit Remainder register left by 1 bit.
+- Subtract the 32-bit Divisor from the upper half of Remainder.
+- If the result is ~>= 0~, keep the difference in the upper half and set bit 0 of the lower half to =1=.
+- If the result is ~< 0~, restore the upper half by adding Divisor back and leave bit 0 of the lower half as =0=.
+
+After =N= iterations, the upper half holds the Remainder and the lower half holds the Quotient. Tracing 4-bit unsigned ~7 / 2~ (dividend =0111=, divisor =0010=) through all 4 iterations shows every shift, trial subtraction, and restore decision.
+
+| Iter | Step | Trial upper - =0010= | Upper (Rem) | Lower (Quot) |
+|------+------------------------+----------------------+-------------+--------------|
+| 0 | init | - | =0000= | =0111= |
+| 1a | shift left 1 | - | =0000= | =1110= |
+| 1b | sub, restore, ~Q0=0~ | ~0000 - 0010 < 0~ | =0000= | =1110= |
+| 2a | shift left 1 | - | =0001= | =1100= |
+| 2b | sub, restore, ~Q0=0~ | ~0001 - 0010 < 0~ | =0001= | =1100= |
+| 3a | shift left 1 | - | =0011= | =1000= |
+| 3b | sub, keep, ~Q0=1~ | ~0011 - 0010 = 0001~ | =0001= | =1001= |
+| 4a | shift left 1 | - | =0011= | =0010= |
+| 4b | sub, keep, ~Q0=1~ | ~0011 - 0010 = 0001~ | =0001= | =0011= |
+
+Final register split: Quotient =0011= (=3=) and Remainder =0001= (=1=). Check the identity: ~3 * 2 + 1 = 7~.
+
+** Signed division and divide-by-zero in MIPS
+
+Signed division converts both operands to unsigned magnitudes, runs unsigned division, negates the quotient if ~sign(Dividend) XOR sign(Divisor) == 1~, and gives the remainder the same sign as the dividend. That preserves ~Dividend = Quotient * Divisor + Remainder~ with truncation toward zero:
+
+- ~+7 / +2~ gives ~Q = +3, R = +1~ (~3 * 2 + 1 = 7~).
+- ~-7 / +2~ gives ~Q = -3, R = -1~ (~-3 * 2 + (-1) = -7~).
+- ~+7 / -2~ gives ~Q = -3, R = +1~ (~-3 * (-2) + 1 = 7~).
+- ~-7 / -2~ gives ~Q = +3, R = -1~ (~3 * (-2) + (-1) = -7~).
+
+Hardware MIPS =div= and =divu= do *not* trap when the divisor is zero; =HI= and =LO= become undefined. Compilers insert an explicit guard such as =beq $t1, $zero, div_zero= before =div= when language rules require an exception. Our teaching MIPS kernel stops cleanly on divide-by-zero instead of returning undefined bits.
+
+* MIPS multiply, divide, and shift shortcuts
+
+** HI and LO registers
+
+Because multiply writes 64 bits and divide writes two 32-bit outputs, MIPS places both results in two dedicated registers, =HI= and =LO=, outside the 32 general-purpose registers. Copy them into general registers with =mfhi= and =mflo=.
+
+| Instruction | Operation | =HI= result | =LO= result |
+|---------------+---------------------------+---------------+---------------|
+| =mult $s, $t= | signed 32x32 multiply | upper 32 bits | lower 32 bits |
+| =multu $s, $t= | unsigned 32x32 multiply | upper 32 bits | lower 32 bits |
+| =div $s, $t= | signed =$s / $t= | remainder | quotient |
+| =divu $s, $t= | unsigned =$s / $t= | remainder | quotient |
+| =mfhi $d= | move from =HI= | unchanged | unchanged |
+| =mflo $d= | move from =LO= | unchanged | unchanged |
+
+Unlike =add= and =sub=, neither =mult= nor =div= raises an integer overflow exception. To detect 32-bit signed overflow after =mult=, check whether every bit of =HI= equals bit 31 (the sign bit) of =LO=. For unsigned =multu=, overflow occurred if ~HI != 0~.
+
+** Shift-as-multiply and arithmetic right shift
+
+Shifting left by =k= bits (=sll $d, $s, k=) multiplies by =2^k= modulo =2^32= in one cycle. Logical right shift (=srl=) divides an unsigned integer by =2^k=. Arithmetic right shift (=sra=) replicates the sign bit into the upper positions, which divides a signed two's complement integer by =2^k= *floored toward negative infinity*, not truncated toward zero.
+
+- In 8-bit two's complement, =-7= is =11111001=.
+- ~sra~ by 1 produces ~11111100 = -4~, whereas C's ~-7 / 2~ and MIPS =div= produce =-3=.
+- For non-negative integers, =sra= and =div= by =2^k= agree; for negative odd integers, =sra= is off by =-1=.
+
+#+NAME: mips-mult-div
+#+BEGIN_SRC mips
+.data
+s_hi: .asciiz "HI="
+s_lo: .asciiz " LO="
+s_q:  .asciiz "Q="
+s_r:  .asciiz " R="
+nl:   .asciiz "\n"
+
+.text
+main:
+    li $t0, 100000
+    li $t1, 100000
+    mult $t0, $t1
+    mfhi $s0
+    mflo $s1
+
+    la $a0, s_hi
+    li $v0, 4
+    syscall
+    move $a0, $s0
+    li $v0, 1
+    syscall
+    la $a0, s_lo
+    li $v0, 4
+    syscall
+    move $a0, $s1
+    li $v0, 1
+    syscall
+    la $a0, nl
+    li $v0, 4
+    syscall
+
+    li $t2, 186
+    li $t3, 7
+    div $t2, $t3
+    mflo $s2
+    mfhi $s3
+
+    la $a0, s_q
+    li $v0, 4
+    syscall
+    move $a0, $s2
+    li $v0, 1
+    syscall
+    la $a0, s_r
+    li $v0, 4
+    syscall
+    move $a0, $s3
+    li $v0, 1
+    syscall
+    la $a0, nl
+    li $v0, 4
+    syscall
+
+    li $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: HI=2 LO=1410065408
+: Q=26 R=4
+
+Check the 64-bit product: ~100000 * 100000 = 10,000,000,000 = 2 * 2^32 + 1,410,065,408~. Check the division: ~26 * 7 + 4 = 186~.
+
+* Fixed-point vs floating-point
+
+A fixed-point binary number locks the binary point at one permanent position. Bits left of the point carry powers =2^0, 2^1, 2^2, ...= and bits right of the point carry negative powers =2^-1, 2^-2, 2^-3, ...=. Converting =100110.1101_2=:
+
+- Integer part: ~100110_2 = 32 + 4 + 2 = 38~.
+- Fractional part: ~0.1101_2 = 1/2 + 1/4 + 1/16 = 0.5 + 0.25 + 0.0625 = 0.8125~.
+- Combined value: =38.8125=.
+
+Fixed-point cannot span both atomic scales (=10^-10=) and astronomical scales (=10^20=) in 32 bits without losing either range or precision. Floating-point lets the binary point slide by representing values in normalized base-2 scientific notation: ~(-1)^S * 1.F * 2^e~. Because every nonzero binary number shifts until its single leading bit is =1=, IEEE 754 omits that leading =1= from memory (the implicit hidden bit), giving 24 bits of significand precision from 23 stored fraction bits in single precision and 53 bits from 52 in double precision.
+
+* IEEE 754 bit layouts, special values, and ULP
+
+** Single and double precision formats
+
+IEEE 754 defines two primary binary formats. Single precision (=float= in C) packs 32 bits with exponent bias =127=. Double precision (=double= in C) packs 64 bits with exponent bias =1023=.
+
+#+NAME: ieee754-layout
+#+BEGIN_SRC diagram
+  Single Precision (32 bits, bias = 127):
+  31  30          23 22                                                   0
+  +---+------------+------------------------------------------------------+
+  | S |  Exponent  |                 Fraction (23 bits)                   |
+  +---+------------+------------------------------------------------------+
+    1       8                                 23
+
+  Double Precision (64 bits, bias = 1023):
+  63  62            52 51                                                 0
+  +---+--------------+----------------------------------------------------+
+  | S |   Exponent   |                 Fraction (52 bits)                 |
+  +---+--------------+----------------------------------------------------+
+    1        11                                52
+#+END_SRC
+
+| Property | Single (=float=) | Double (=double=) |
+|--------------------+-----------------------+-----------------------|
+| Total width | 32 bits | 64 bits |
+| Sign / Exp / Frac | 1 / 8 / 23 | 1 / 11 / 52 |
+| Bias | 127 | 1023 |
+| Normal exponent | -126 to +127 | -1022 to +1023 |
+| Smallest normal | ~2^-126~ (~1.18e-38~) | ~2^-1022~ (~2.23e-308~) |
+| Smallest subnormal | ~2^-149~ (~1.40e-45~) | ~2^-1074~ (~4.94e-324~) |
+| Largest finite | ~(2 - 2^-23) * 2^127~ | ~(2 - 2^-52) * 2^1023~ |
+
+** Why biased exponent notation
+
+Storing ~E = e + bias~ turns every exponent into an unsigned integer from =0= to =255= (single) or =0= to =2047= (double). Placing the sign bit first, then the biased exponent, then the fraction gives two hardware wins:
+
+- Comparing two non-negative IEEE 754 floats gives the exact same ordering as comparing their raw 32-bit bit patterns as unsigned integers.
+- The all-zero bit pattern (=0x00000000=) directly encodes =+0.0=, so zero-initialized memory is a valid floating-point zero.
+
+** Special values and subnormals
+
+The extreme exponent values ~E = 0~ and ~E = 255~ (or ~2047~ in double) are reserved for special categories; normal numbers occupy ~1 <= E <= 254~.
+
+| Exponent =E= | Fraction =F= | Category | Single-precision value |
+|--------------+--------------+-----------+-----------------------------------------------|
+| =0= | =0= | zero | =+0.0= (=0x00000000=) or =-0.0= (=0x80000000=) |
+| =0= | ~!= 0~ | subnormal | ~(-1)^S * 0.F * 2^-126~ |
+| =1..254= | any | normal | ~(-1)^S * 1.F * 2^(E - 127)~ |
+| =255= | =0= | infinity | =+Inf= (=0x7F800000=) or =-Inf= (=0xFF800000=) |
+| =255= | ~!= 0~ | NaN | not a number (e.g. =0x7FC00000=) |
+
+Subnormal (denormal) numbers drop the hidden leading =1= and pin the exponent to =-126= (not =-127=). That design provides *gradual underflow* between =2^-126= and =0= in uniform steps of =2^-149=, ensuring ~x - y == 0~ holds if and only if ~x == y~. Infinity arises from overflow or finite division by zero (~1.0 / 0.0 = +Inf~); =NaN= arises from indeterminate operations such as ~0.0 / 0.0~, ~Inf - Inf~, or ~sqrt(-1.0)~, and any comparison with =NaN= (even ~NaN == NaN~) evaluates to false.
+
+** ULP spacing and non-associativity
+
+One *ULP* (Unit in the Last Place) is the gap between two adjacent representable floats at a given exponent. For a normal single-precision number with unbiased exponent =e=, bit 0 of the fraction carries weight ~ULP(x) = 2^(e - 23)~ (and ~2^(e - 52)~ in double precision). Because =ULP= scales with =2^e=, spacing doubles at every power of 2:
+
+- Near =1.0= (~e = 0~), ~ULP = 2^-23~ (about ~1.19e-7~).
+- At ~2^23 = 8,388,608~ (~e = 23~), ~ULP = 1.0~, so every integer is still exact.
+- At ~2^24 = 16,777,216~ (~e = 24~), ~ULP = 2.0~, so adding =1.0f= rounds back to =16777216.0f= under round-to-nearest-even.
+
+Because each floating-point operation rounds to the nearest representable value, *floating-point addition is not associative*: ~(a + b) + c~ can differ drastically from ~a + (b + c)~. Take ~a = -1e30f~, ~b = 1e30f~, ~c = 1.0f~. Computing ~(a + b) + c~ cancels ~-1e30f + 1e30f~ to =0.0f= and then adds =1.0f= to return =1.0f=. Computing ~a + (b + c)~ first aligns =1.0f= against =1e30f=; =1.0f= shifts completely off the 24-bit significand, so ~b + c~ rounds back to =1e30f=, and adding ~-1e30f~ produces =0.0f=.
+
+#+NAME: fp-ulp-assoc
+#+BEGIN_SRC c
+#include <stdio.h>
+#include <stdint.h>
+
+int main(void) {
+    float a = -1e30f;
+    float b =  1e30f;
+    float c =  1.0f;
+    printf("(-1e30 + 1e30) + 1 = %.1f\n", (a + b) + c);
+    printf("-1e30 + (1e30 + 1) = %.1f\n", a + (b + c));
+
+    float big = 16777216.0f;
+    printf("2^24 + 1.0f = %.1f\n", big + 1.0f);
+    printf("2^24 + 2.0f = %.1f\n", big + 2.0f);
+    return 0;
+}
+#+END_SRC
+
+#+RESULTS:
+: (-1e30 + 1e30) + 1 = 1.0
+: -1e30 + (1e30 + 1) = 0.0
+: 2^24 + 1.0f = 16777216.0
+: 2^24 + 2.0f = 16777218.0
+
+* Converting between decimal and IEEE 754
+
+** Decimal to IEEE 754 single recipe
+
+Follow five steps for any nonzero finite decimal value:
+
+- Set ~S = 0~ if positive or ~S = 1~ if negative, then convert the magnitude.
+- Convert the integer part by repeated division by 2 and the fractional part by repeated multiplication by 2.
+- Shift the binary point to normalized form ~1.xxx * 2^e~.
+- Compute the 8-bit biased exponent ~E = e + 127~ (or ~e + 1023~ for 11-bit double precision).
+- Pack =S= (1 bit), =E= (8 bits), and the 23 bits after the binary point (applying round-to-nearest-even if extra bits remain), then group into 8 hex digits.
+
+Worked example for =-29.2= (L4 rounding): integer ~29 = 11101_2~, and repeatedly multiplying =0.2= by 2 gives the repeating fraction =0.00110011..._2=. Normalizing ~11101.00110011..._2~ produces ~1.11010011001100110011001|10011..._2 * 2^4~, with ~S = 1~ and ~E = 127 + 4 = 131 = 10000011_2~. Truncating at 23 fraction bits gives =0xC1E99999=. Because the discarded tail =.10011..._2= exceeds half an ULP, round-to-nearest-even increments the LSB to produce =0xC1E9999A=.
+
+For double precision, apply the same normalized significand with bias =1023=. For example, =-99.25= (~-1.10001101_2 * 2^6~) has ~S = 1~, ~E = 1023 + 6 = 1029 = 10000000101_2~, and ~F = 1000110100...0_2~, giving =0xC058D00000000000=.
+
+** HW1 Q6 and Q7 complete worked table
+
+To decode 8 hex digits back to decimal, expand each hex nibble into 4 bits, split 1 / 8 / 23 into =S=, =E=, and =F=, check the special-value table, and evaluate ~(-1)^S * 1.F * 2^(E - 127)~ (or ~0.F * 2^-126~ when ~E = 0~).
+
+| Source | Input | =S= | =E= (=e=) | Normalized binary | Exact result |
+|--------+--------------+-----+-----------+-----------------------------------+----------------|
+| HW1 Q6 | =1.625= | 0 | 127 (0) | ~1.101_2 * 2^0~ | =0x3FD00000= |
+| HW1 Q6 | =-99.25= | 1 | 133 (+6) | ~1.10001101_2 * 2^6~ | =0xC2C68000= |
+| L4 | =-29.2= | 1 | 131 (+4) | ~1.110100110011..._2 * 2^4~ | =0xC1E9999A= |
+| HW1 Q7 | =0x426A8000= | 0 | 132 (+5) | ~1.11010101_2 * 2^5~ | =58.625= |
+| HW1 Q7 | =0xC49A4400= | 1 | 137 (+10) | ~1.0011010010001_2 * 2^10~ | =-1234.125= |
+| HW1 Q7 | =0x42470000= | 0 | 132 (+5) | ~1.1000111_2 * 2^5~ | =49.75= |
+| HW1 Q7 | =0xC080CCCC= | 1 | 129 (+2) | ~1.00000001100110011001100_2 * 2^2~ | =-4.0249996= |
+| T5 | =0xC0D00000= | 1 | 129 (+2) | ~1.101_2 * 2^2~ | =-6.5= |
+| T5 | =0x00400000= | 0 | 0 (-126) | ~0.1_2 * 2^-126~ (subnormal) | =2^-127= |
+
+Verified errata note for HW1 Q7:
+
+- =0x42470000= has fraction ~1000111_2~, so ~1.1000111_2 * 2^5 = 110001.11_2 = 49.75~; the exact IEEE 754 single encoding for =49.5= (~110001.10_2~) is =0x42460000= (bit 16 adds ~2^-7 * 2^5 = 0.25~).
+- =0xC080CCCC= decodes exactly to =-4.0249996185302734375=, which rounds to =-4.025= at three decimal places (its repeating nibble =C= approximates =0.025= in binary).
+
+#+NAME: ieee754-bits
+#+BEGIN_SRC c
+#include <stdio.h>
+#include <stdint.h>
+
+union f32 {
+    float f;
+    uint32_t u;
+};
+
+int main(void) {
+    float vals[] = {1.625f, -99.25f, -29.2f};
+    const char *labels[] = {"1.625", "-99.25", "-29.2"};
+    for (int i = 0; i < 3; i++) {
+        union f32 x = {.f = vals[i]};
+        printf("%s -> 0x%08x\n", labels[i], x.u);
+    }
+
+    uint32_t bits[] = {0x426a8000u, 0xc49a4400u, 0x42470000u, 0xc080ccccu};
+    for (int i = 0; i < 4; i++) {
+        union f32 x = {.u = bits[i]};
+        printf("0x%08x -> %.6f\n", bits[i], x.f);
+    }
+    return 0;
+}
+#+END_SRC
+
+#+RESULTS:
+: 1.625 -> 0x3fd00000
+: -99.25 -> 0xc2c68000
+: -29.2 -> 0xc1e9999a
+: 0x426a8000 -> 58.625000
+: 0xc49a4400 -> -1234.125000
+: 0x42470000 -> 49.750000
+: 0xc080cccc -> -4.025000
+
+* Floating-point arithmetic and character encodings
+
+** Floating-point addition 4-step hardware algorithm
+
+Unlike integer addition, floating-point addition cannot feed raw bit patterns directly into one adder because the two operands may have different exponents. The hardware datapath executes four sequential stages:
+
+- *Step 1 (Align exponents):* Compare ~E_a~ and ~E_b~ with a small exponent subtractor, select the larger exponent, and shift the significand of the smaller operand right by ~|E_a - E_b|~ bits so both binary points match.
+- *Step 2 (Add significands):* Add or subtract the two 24-bit significands (with their hidden leading =1= bits restored) in the Big ALU according to the operand signs.
+- *Step 3 (Normalize and check range):* Shift the sum right by 1 and increment the exponent if a carry produced ~1x.xxx~, or shift left and decrement the exponent if cancellation produced ~0.001...~. Check for exponent overflow (~E >= 255~) or underflow (~E <= 0~).
+- *Step 4 (Round):* Round the normalized significand back to 24 bits using the *guard* (=G=), *round* (=R=), and *sticky* (=S=) bits. If rounding overflows the significand (for example ~1.111...1 + 1 ULP = 10.000...0~), loop back to Step 3 to shift right by 1 and increment the exponent.
+
+#+NAME: fp-add-datapath
+#+BEGIN_SRC diagram
+   Exp A     Exp B          Signif A    Signif B
+     |         |               |           |
+     v         v               v           v
+  +---------------+         +-----------------+
+  | Small ALU (-) |-------->| Shift right mux | (align smaller)
+  +-------+-------+         +--------+--------+
+          | larger E                 | aligned significands
+          v                          v
+  +---------------+         +-----------------+
+  |  Exp adjust   |<--------|   Big ALU (+/-) |
+  |  (+/- shift)  |         +--------+--------+
+  +-------+-------+                  |
+          |                          v
+          |                 +-----------------+
+          +---------------->| Normalize+Round |--> Result (S, E, F)
+                            +-----------------+
+#+END_SRC
+
+Worked example (P&H 3.5): add ~0.5 + (-0.4375)~ in binary floating point. First write both operands in normalized binary scientific notation: ~0.5 = 1.000_2 * 2^-1~ and ~-0.4375 = -1.110_2 * 2^-2~.
+
+| Step | Operation | Value |
+|------+---------------------------------------+----------------------------------------------|
+| 0 | Normalized inputs | ~1.000_2 * 2^-1~ and ~-1.110_2 * 2^-2~ |
+| 1 | Shift smaller right by ~(-1)-(-2)=1~ | ~-1.110_2 * 2^-2 = -0.111_2 * 2^-1~ |
+| 2 | Add aligned significands | ~(1.000_2 - 0.111_2) * 2^-1 = 0.001_2 * 2^-1~ |
+| 3 | Normalize left by 3, decrement exp | ~1.000_2 * 2^-4~ (no overflow/underflow) |
+| 4 | Round to 24-bit significand | ~1.000_2 * 2^-4 = 0.0625~ (=0x3D800000=) |
+
+Hardware keeps three extra bits right of the 24-bit significand during alignment and normalization so rounding matches infinite precision: *Guard* (=G=, first bit shifted out), *Round* (=R=, second bit shifted out), and *Sticky* (=S=, logical OR of all remaining bits ever shifted past =R=). Under IEEE 754 round-to-nearest-even, exact halfway ties (~G=1, R=0, S=0~) round to the neighbor whose LSB is =0=.
+
+** ASCII and Unicode character encodings
+
+Characters are stored as integer code points in memory. *ASCII* uses 7 bits (stored in 1 byte with MSB =0=) for English letters, digits, and control codes (=0x30= is ='0'=, =0x41= is ='A'=, =0x61= is ='a'=, so lowercase differs from uppercase by =+0x20=). *Unicode* assigns unique code points to global scripts; *UTF-8* encodes ASCII identically in 1 byte and uses 2 to 4 bytes for non-ASCII characters, whereas *UTF-16* uses 2 or 4 bytes per character.
+
+* Drill
+
+- Trace the refined 4-bit unsigned multiplier on ~5 * 3 = 15~ (=0101 * 0011=). What is the 8-bit Product register after iteration 2? Answer: init =0000_0011=; iter 1 (~LSB=1~) add =0101= -> =0101_0011=, shift -> =0010_1001=; iter 2 (~LSB=1~) add =0101= -> =0111_1001=, shift -> =0011_1100=.
+- For =-17 / 5= in MIPS =div=, what values land in =LO= and =HI=? Answer: ~LO = -3~ (quotient truncated toward zero) and ~HI = -2~ (remainder matches dividend sign, checking ~-3 * 5 + (-2) = -17~).
+- Encode =-13.75= as an IEEE 754 single-precision hex word. Answer: ~13.75 = 1101.11_2 = 1.10111_2 * 2^3~, ~S = 1~, ~E = 127 + 3 = 130 = 10000010_2~, ~F = 1011100...0_2~ -> =0xC15C0000=.
+- Decode IEEE 754 single =0x40A80000=. Answer: ~S = 0~, ~E = 129 (e = +2)~, ~F = 0101_2 = 0.3125~ -> ~1.3125 * 4 = 5.25=.
+- Classify =0x7F800000=, =0xFF800001=, and =0x00000001= in IEEE 754 single precision. Answer: =+Inf= (~E=255, F=0~), =NaN= (~E=255, F!=0~), and smallest positive subnormal ~2^-149~ (~E=0, F=1~).
+- What is ~ULP(x)~ for single-precision =x = 12.0=? Answer: ~12.0 = 1.5 * 2^3~ (~e = 3~), so ~ULP(12.0) = 2^(3 - 23) = 2^-20~.
+
+* Common traps
+
+- *Swapping =HI= and =LO= after =div=:* =LO= holds the quotient and =HI= holds the remainder, never the reverse.
+- *Assuming =sra= equals signed division by =2^k=:* =sra= floors toward negative infinity (~-7 >> 1 = -4~), while MIPS =div= and C truncate toward zero (~-7 / 2 = -3~).
+- *Using bias =128= or forgetting the hidden bit:* IEEE 754 single bias is =127= (double is =1023=), and normal numbers carry an implicit leading =1.= not stored in =F=.
+- *Decoding subnormals with exponent =-127=:* when ~E = 0~ and ~F != 0~, the formula is ~(-1)^S * 0.F * 2^-126~, not =2^-127=.
+- *Truncating repeating fractions instead of rounding:* =-29.2= rounds up to =0xC1E9999A=, not =0xC1E99999=.
+- *Assuming floating-point addition is associative:* ~(a + b) + c~ and ~a + (b + c)~ diverge whenever large operands absorb a small addend during exponent alignment.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026, Prof. Zhiyao XIE):
+  - L4 Arithmetic for Computers (Hardware Multiply/Divide, HI/LO, IEEE 754, Rounding)
+  - Tutorial 5 and HW1 Q6-Q7 (IEEE 754 conversions and verified bit-pattern checks)
+David A. Patterson and John L. Hennessy:
+  - Computer Organization and Design: The Hardware/Software Interface,
+    MIPS Edition, Chapter 3 (Sections 3.3-3.5)
+#+END_SRC

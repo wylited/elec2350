@@ -1,0 +1,22 @@
+{
+  "name": "computer-org",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.4.2",
+  "type": "module",
+  "description": "Computer Organization: a client-side literate-programming site with executable, steppable machine code",
+  "scripts": {
+    "build": "node scripts/sync-vendors.mjs && pnpm --dir apps/site build",
+    "dev": "node scripts/sync-vendors.mjs && pnpm --dir apps/site dev",
+    "preview": "pnpm --dir apps/site preview",
+    "typecheck": "pnpm --dir apps/site exec tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "eslint": "^10.13.0",
+    "happy-dom": "^21.0.4",
+    "typescript-eslint": "^8.72.0",
+    "vitest": "^5.0.5"
+  }
+}

@@ -1,0 +1,538 @@
+#+TITLE: Machine Code Encoding, Decoding, and Addressing Modes
+#+SUBTITLE: R, I, and J bit layouts, PC-relative branches, pseudodirect jumps, and the build pipeline
+
+Every MIPS32 instruction occupies one 32-bit word aligned on a 4-byte boundary. Fixed width keeps instruction fetch regular: hardware reads 4 bytes at =PC=, advances =PC= to =PC + 4=, and slices fixed bit fields without variable-length decoding. This guide covers the three bit formats, hand encoding and decoding, the complete HW1 Q2 running-address walkthrough, a reverse disassembly clinic, immediate extension and 32-bit constant synthesis, all five addressing modes with boundary edge cases, pseudo-instruction expansion, and the build pipeline.
+
+* Three fixed-width instruction formats
+
+All three formats place the 6-bit =op= field in bits 31 down to 26. Hardware inspects =op= first: =0x00= selects R-type (where the 6-bit =funct= field in bits 5 down to 0 identifies the operation), =0x02= or =0x03= selects J-type, and any other opcode selects I-type.
+
+#+BEGIN_SRC diagram
+Bit:  31    26 25  21 20  16 15  11 10   6 5     0
+     +--------+------+------+------+------+-------+
+R:   |   op   |  rs  |  rt  |  rd  |shamt | funct |
+     +--------+------+------+------+------+-------+
+       6 bits   5 b    5 b    5 b    5 b    6 bits
+
+Bit:  31    26 25  21 20  16 15                  0
+     +--------+------+------+---------------------+
+I:   |   op   |  rs  |  rt  |     immediate16     |
+     +--------+------+------+---------------------+
+       6 bits   5 b    5 b          16 bits
+
+Bit:  31    26 25                                0
+     +--------+-----------------------------------+
+J:   |   op   |             target26              |
+     +--------+-----------------------------------+
+       6 bits                26 bits
+#+END_SRC
+
+| Format | Fields (MSB to LSB) | Bit widths | Typical instructions |
+|--------+---------------------+------------+----------------------|
+| R | =op=, =rs=, =rt=, =rd=, =shamt=, =funct= | 6, 5, 5, 5, 5, 6 | =add=, =sub=, =slt=, =sll=, =jr= |
+| I | =op=, =rs=, =rt=, =imm16= | 6, 5, 5, 16 | =addi=, =lw=, =sw=, =beq=, =bne= |
+| J | =op=, =target26= | 6, 26 | =j=, =jal= |
+
+** Word alignment in instruction memory
+
+Because every instruction is 4 bytes wide and word-aligned, instruction addresses always step by 4 and end in binary =00=:
+
+#+BEGIN_SRC diagram
+Address        Hex low nibble   Binary [3:0]   Instruction slot
+0x00400000     0                0000           Word 0 (4 bytes)
+0x00400004     4                0100           Word 1 (4 bytes)
+0x00400008     8                1000           Word 2 (4 bytes)
+0x0040000C     C                1100           Word 3 (4 bytes)
+#+END_SRC
+
+Both PC-relative branches and pseudodirect jumps omit those two trailing zero bits from the encoded word and shift left by 2 in hardware, multiplying their byte reach by 4 at zero bit cost.
+
+** Operand order traps
+
+Assembly syntax does not match machine-code field order. Memorize these six packing rules before encoding:
+
+- Three-register ALU instructions write =op rd, rs, rt= in assembly (destination first), but pack =rs=, then =rt=, then =rd= in the binary word.
+- Constant shifts write =sll rd, rt, shamt= (or =srl rd, rt, shamt=), pack the source register into =rt=, set ~rs = 0~, and place the shift count in =shamt=.
+- Immediate ALU instructions write =addi rt, rs, imm=, placing the destination in =rt= and the source in =rs=, while the binary word packs =rs= before =rt=.
+- Memory instructions write =lw rt, offset(rs)= and =sw rt, offset(rs)=; the base register inside parentheses always goes into =rs=, and the data register goes into =rt=.
+- Conditional branches write =beq rs, rt, label= and =bne rs, rt, label=, which already match the binary order =rs= then =rt=.
+- Jump register writes =jr rs=, placing the target register in =rs= and setting =rt=, =rd=, and =shamt= to 0 with ~funct = 0x08~.
+
+* Register numbers and core opcodes
+
+MIPS provides 32 general-purpose registers, so each register field is 5 bits wide (0 through 31).
+
+** Register numbering table
+
+| Names | Numbers | Binary range | Role |
+|-------+---------+--------------+------|
+| =$zero= | 0 | =00000= | Constant 0 (writes ignored) |
+| =$at= | 1 | =00001= | Assembler temporary for pseudo-instructions |
+| =$v0=–=$v1= | 2–3 | =00010=–=00011= | Function return values and syscall number |
+| =$a0=–=$a3= | 4–7 | =00100=–=00111= | Function arguments |
+| =$t0=–=$t7= | 8–15 | =01000=–=01111= | Caller-saved temporaries |
+| =$s0=–=$s7= | 16–23 | =10000=–=10111= | Callee-saved registers |
+| =$t8=–=$t9= | 24–25 | =11000=–=11001= | Extra caller-saved temporaries |
+| =$k0=–=$k1= | 26–27 | =11010=–=11011= | Reserved for OS kernel |
+| =$gp= | 28 | =11100= | Global pointer |
+| =$sp= | 29 | =11101= | Stack pointer |
+| =$fp= | 30 | =11110= | Frame pointer |
+| =$ra= | 31 | =11111= | Return address |
+
+Quick mental anchor: =$t0= starts at 8 (so ~$t5 = 8 + 5 = 13~), and =$s0= starts at 16 (so ~$s4 = 16 + 4 = 20~). Notice that =$t8= and =$t9= (24 and 25) do not follow =$t7= directly — =$s0= through =$s7= sit in between.
+
+** Essential opcode and funct table
+
+| Instruction | Format | =op= (hex) | =op= (dec) | =funct= (hex) | Immediate extension |
+|-------------+--------+------------+------------+---------------+---------------------|
+| =sll= | R | =0x00= | 0 | =0x00= | none |
+| =srl= | R | =0x00= | 0 | =0x02= | none |
+| =jr= | R | =0x00= | 0 | =0x08= | none |
+| =add= | R | =0x00= | 0 | =0x20= | none |
+| =addu= | R | =0x00= | 0 | =0x21= | none |
+| =sub= | R | =0x00= | 0 | =0x22= | none |
+| =and= | R | =0x00= | 0 | =0x24= | none |
+| =or= | R | =0x00= | 0 | =0x25= | none |
+| =nor= | R | =0x00= | 0 | =0x27= | none |
+| =slt= | R | =0x00= | 0 | =0x2A= | none |
+| =j= | J | =0x02= | 2 | — | word-shifted 26-bit |
+| =jal= | J | =0x03= | 3 | — | word-shifted 26-bit |
+| =beq= | I | =0x04= | 4 | — | sign-extended, shifted left 2 |
+| =bne= | I | =0x05= | 5 | — | sign-extended, shifted left 2 |
+| =addi= | I | =0x08= | 8 | — | sign-extended |
+| =addiu= | I | =0x09= | 9 | — | sign-extended |
+| =slti= | I | =0x0A= | 10 | — | sign-extended |
+| =andi= | I | =0x0C= | 12 | — | zero-extended |
+| =ori= | I | =0x0D= | 13 | — | zero-extended |
+| =lui= | I | =0x0F= | 15 | — | placed in upper 16 bits |
+| =lw= | I | =0x23= | 35 | — | sign-extended byte offset |
+| =sw= | I | =0x2B= | 43 | — | sign-extended byte offset |
+
+* Encoding instructions by hand
+
+Follow the same four steps for every instruction:
+
+- Identify the format (R, I, or J) and look up =op= (plus =funct= for R-type).
+- Map each register name to its 5-bit number, respecting assembly-to-field order.
+- Write every field in exact bit width (converting negative 16-bit immediates with two's complement: invert bits and add 1).
+- Concatenate all 32 bits and regroup from MSB to LSB into eight 4-bit hex nibbles.
+
+** Fast two's complement for negative 16-bit immediates
+
+To encode a negative 16-bit immediate =-k= without writing all 16 bits out, subtract =k= in hex from =0x10000= (equivalently: invert each hex nibble of =k= by subtracting from =F=, then add 1):
+
+#+BEGIN_SRC text
+-32  : +32  = 0x0020 -> invert = 0xFFDF -> +1 = 0xFFE0
+-118 : +118 = 0x0076 -> invert = 0xFF89 -> +1 = 0xFF8A
+-228 : +228 = 0x00E4 -> invert = 0xFF1B -> +1 = 0xFF1C
+-1   : +1   = 0x0001 -> invert = 0xFFFE -> +1 = 0xFFFF
+#+END_SRC
+
+To decode any 16-bit hex value starting with =8= through =F= (sign bit 1), apply the exact same invert-and-add-1 rule to recover the magnitude, then prepend a minus sign.
+
+** Example 1: =add $s0, $s1, $s2=
+
+R-type: ~op = 0~, ~funct = 0x20~ (32), ~shamt = 0~. Assembly =rd, rs, rt= gives ~rd = $s0 = 16~, ~rs = $s1 = 17~, ~rt = $s2 = 18~.
+
+#+BEGIN_SRC text
+Fields:  op=0     rs=17   rt=18   rd=16   shamt=0  funct=32
+Binary:  000000   10001   10010   10000   00000    100000
+Nibbles: 0000 0010 0011 0010 1000 0000 0010 0000
+Hex:     0    2    3    2    8    0    2    0    -> 0x02328020
+#+END_SRC
+
+** Example 2: =addi $t1, $t2, -32=
+
+I-type: ~op = 0x08~ (8). Destination ~rt = $t1 = 9~, source ~rs = $t2 = 10~. For =-32= in 16-bit two's complement, start from ~+32 = 0x0020~, invert bits to =0xFFDF=, and add 1 to get =0xFFE0=.
+
+#+BEGIN_SRC text
+Fields:  op=8     rs=10   rt=9    imm16=-32 (0xFFE0)
+Binary:  001000   01010   01001   1111111111100000
+Nibbles: 0010 0001 0100 1001 1111 1111 1110 0000
+Hex:     2    1    4    9    F    F    E    0    -> 0x2149FFE0
+#+END_SRC
+
+** Example 3: =lw $s4, 84($s1)=
+
+I-type: ~op = 0x23~ (35). Base ~rs = $s1 = 17~, destination ~rt = $s4 = 20~, offset ~84 = 64 + 16 + 4 = 0x0054~.
+
+#+BEGIN_SRC text
+Fields:  op=35    rs=17   rt=20   imm16=84 (0x0054)
+Binary:  100011   10001   10100   0000000001010100
+Nibbles: 1000 1110 0011 0100 0000 0000 0101 0100
+Hex:     8    E    3    4    0    0    5    4    -> 0x8E340054
+#+END_SRC
+
+** Example 4: =slt $t2, $t5, $s2=
+
+R-type: ~op = 0~, ~funct = 0x2A~ (42), ~shamt = 0~. Registers: ~rd = $t2 = 10~, ~rs = $t5 = 13~, ~rt = $s2 = 18~.
+
+#+BEGIN_SRC text
+Fields:  op=0     rs=13   rt=18   rd=10   shamt=0  funct=42
+Binary:  000000   01101   10010   01010   00000    101010
+Nibbles: 0000 0001 1011 0010 0101 0000 0010 1010
+Hex:     0    1    B    2    5    0    2    A    -> 0x01B2502A
+#+END_SRC
+
+** Example 5: =sll $t0, $s1, 4=
+
+R-type: ~op = 0~, ~funct = 0x00~ (0). Shifts set ~rs = 0~, pack source ~$s1 = 17~ into =rt=, destination ~$t0 = 8~ into =rd=, and shift count =4= into =shamt=.
+
+#+BEGIN_SRC text
+Fields:  op=0     rs=0    rt=17   rd=8    shamt=4  funct=0
+Binary:  000000   00000   10001   01000   00100    000000
+Nibbles: 0000 0000 0001 0001 0100 0001 0000 0000
+Hex:     0    0    1    1    4    1    0    0    -> 0x00114100
+#+END_SRC
+
+Run the block below and open the =Program= listing panel to verify that the assembler emits =0x02328020=, =0x2149FFE0=, =0x01B2502A=, and =0x00114100= for the four marked instructions.
+
+#+NAME: encode-verify
+#+BEGIN_SRC mips
+.text
+main:
+    addi $s1, $zero, 10
+    addi $s2, $zero, 25
+    addi $t2, $zero, 100
+    addi $t5, $zero, 5
+
+    add  $s0, $s1, $s2      # 0x02328020 -> 35
+    addi $t1, $t2, -32      # 0x2149FFE0 -> 68
+    slt  $t2, $t5, $s2      # 0x01B2502A -> 1
+    sll  $t0, $s1, 4        # 0x00114100 -> 160
+
+    addi $a0, $s0, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t1, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t2, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t0, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 10
+    addi $v0, $zero, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 35 68 1 160
+
+* HW1 Q2 complete running-address walkthrough
+
+Exams test encoding an entire labeled snippet starting at a non-zero base address so you must track =PC= word by word (+4 bytes per real instruction) before computing branch and jump fields. Consider this six-instruction fragment starting at =0x04001258= (with a filler =nop= at =0x04001268= so =ELSE= sits at =0x0400126C= and =DONE= sits at =0x04001274=):
+
+| Address | Label | Instruction | Format | Machine word |
+|---------+-------+-------------+--------+--------------|
+| =0x04001258= | | =slt $t2, $t5, $s2= | R | =0x01B2502A= |
+| =0x0400125C= | | =bne $s2, $s4, ELSE= | I | =0x16540003= |
+| =0x04001260= | | =lw $s4, 84($s1)= | I | =0x8E340054= |
+| =0x04001264= | | =j DONE= | J | =0x0900049D= |
+| =0x04001268= | | =nop= | R | =0x00000000= |
+| =0x0400126C= | =ELSE:= | =addi $t2, $t2, -118= | I | =0x214AFF8A= |
+| =0x04001270= | | =nop= | R | =0x00000000= |
+| =0x04001274= | =DONE:= | (next instruction) | — | — |
+
+** Bit-by-bit derivation for all six target words
+
+- =0x04001258: slt $t2, $t5, $s2= (R-type): ~op = 0~ (=000000=), ~rs = $t5 = 13~ (=01101=), ~rt = $s2 = 18~ (=10010=), ~rd = $t2 = 10~ (=01010=), ~shamt = 0~ (=00000=), ~funct = 42~ (=101010=). Regrouping =0000 0001 1011 0010 0101 0000 0010 1010= gives =0x01B2502A=.
+- =0x0400125C: bne $s2, $s4, ELSE= (I-type): ~op = 5~ (=000101=), ~rs = $s2 = 18~ (=10010=), ~rt = $s4 = 20~ (=10100=). Branch sits at =0x0400125C=, so ~PC + 4 = 0x04001260~. Target =ELSE= is =0x0400126C=, so byte delta is ~0x0400126C - 0x04001260 = +12~ bytes, or ~+12 / 4 = +3~ words (=0x0003=). Packing =0001 0110 0101 0100 0000 0000 0000 0011= gives =0x16540003=.
+- =0x04001260: lw $s4, 84($s1)= (I-type): ~op = 35~ (=100011=), ~rs = $s1 = 17~ (=10001=), ~rt = $s4 = 20~ (=10100=), ~imm16 = 84 = 0x0054~. Packing =1000 1110 0011 0100 0000 0000 0101 0100= gives =0x8E340054=.
+- =0x04001264: j DONE= (J-type): ~op = 2~ (=000010=). Target =DONE= is =0x04001274=. Check that its top 4 bits (=0x0=) match ~(PC + 4)[31:28]~ of =0x04001268= (=0x0=). Drop the top 4 bits and shift right by 2: ~0x04001274 >> 2 = 0x0100049D~ (=00 0001 0000 0000 0000 0100 1001 1101=). Combine ~op = 000010~ with the 26-bit field: =0000 1001 0000 0000 0000 0100 1001 1101= gives =0x0900049D=.
+- =0x0400126C: addi $t2, $t2, -118= (I-type): ~op = 8~ (=001000=), ~rs = $t2 = 10~ (=01010=), ~rt = $t2 = 10~ (=01010=). For =-118= in 16-bit two's complement: ~+118 = 0x0076~, invert to =0xFF89=, add 1 to get =0xFF8A=. Packing =0010 0001 0100 1010 1111 1111 1000 1010= gives =0x214AFF8A=.
+- =0x04001270: nop= (R-type): pseudo-instruction expanding to =sll $zero, $zero, 0=. All six fields are 0, producing =0x00000000=.
+
+#+BEGIN_SRC text
+Aligned binary summary for HW1 Q2 (0x04001258 .. 0x04001270):
+0x04001258  000000 01101 10010 01010 00000 101010  -> 0x01B2502A  (slt)
+0x0400125C  000101 10010 10100 0000000000000011    -> 0x16540003  (bne +3)
+0x04001260  100011 10001 10100 0000000001010100    -> 0x8E340054  (lw +84)
+0x04001264  000010 01000000000000010010011101      -> 0x0900049D  (j DONE)
+0x0400126C  001000 01010 01010 1111111110001010    -> 0x214AFF8A  (addi -118)
+0x04001270  000000 00000 00000 00000 00000 000000  -> 0x00000000  (nop)
+#+END_SRC
+
+* Decoding machine code and reverse disassembly clinic
+
+Decoding reverses the pipeline: expand the 8 hex digits into 32 bits, read bits 31 down to 26 to determine the format, slice the remaining fields according to that format, and convert signed 16-bit immediates whenever bit 15 is 1.
+
+** Worked example: =0x8D8BFF1C=
+
+#+BEGIN_SRC text
+Hex:     8    D    8    B    F    F    1    C
+Binary:  1000 1101 1000 1011 1111 1111 0001 1100
+Split:   100011 | 01100 | 01011 | 1111111100011100
+Fields:  op=35    rs=12   rt=11   imm16=0xFF1C
+#+END_SRC
+
+- ~op = 100011~ (35, or =0x23=) identifies =lw=, which is I-type.
+- ~rs = 01100~ (12) is =$t4= (base address register).
+- ~rt = 01011~ (11) is =$t3= (destination register).
+- ~imm16 = 0xFF1C~ has sign bit 1, so invert to =0x00E3= and add 1 to get ~0x00E4 = 228~; the signed offset is =-228=.
+- Assembled instruction: =lw $t3, -228($t4)=.
+
+** Reverse disassembly clinic: five raw hex words
+
+Practice decoding across all R-type and I-type edge cases (ALU, backward branch, store, shift, and jump register):
+
+| Hex word | =op= | Decoded fields | MIPS assembly |
+|----------+------+----------------+---------------|
+| =0x02324020= | =0x00= | ~rs=17($s1)~, ~rt=18($s2)~, ~rd=8($t0)~, ~sh=0~, ~fn=0x20~ | =add $t0, $s1, $s2= |
+| =0x1109FFFD= | =0x04= | ~rs=8($t0)~, ~rt=9($t1)~, ~imm16=0xFFFD (-3)~ | =beq $t0, $t1, -3= |
+| =0xAE280010= | =0x2B= | ~rs=17($s1)~, ~rt=8($t0)~, ~imm16=0x0010 (+16)~ | =sw $t0, 16($s1)= |
+| =0x00094880= | =0x00= | ~rs=0~, ~rt=9($t1)~, ~rd=9($t1)~, ~sh=2~, ~fn=0x00~ | =sll $t1, $t1, 2= |
+| =0x03E00008= | =0x00= | ~rs=31($ra)~, ~rt=0~, ~rd=0~, ~sh=0~, ~fn=0x08~ | =jr $ra= |
+
+#+BEGIN_SRC text
+Word 1: 0x02324020 -> 000000 | 10001 | 10010 | 01000 | 00000 | 100000
+        op=0, rs=17($s1), rt=18($s2), rd=8($t0), shamt=0, funct=0x20 (add)
+
+Word 2: 0x1109FFFD -> 000100 | 01000 | 01001 | 1111111111111101
+        op=0x04 (beq), rs=8($t0), rt=9($t1), imm16=-3 (target = PC + 4 - 12)
+
+Word 3: 0xAE280010 -> 101011 | 10001 | 01000 | 0000000000010000
+        op=0x2B (sw), rs=17($s1), rt=8($t0), imm16=+16 -> sw $t0, 16($s1)
+
+Word 4: 0x00094880 -> 000000 | 00000 | 01001 | 01001 | 00010 | 000000
+        op=0, rs=0, rt=9($t1), rd=9($t1), shamt=2, funct=0x00 -> sll $t1, $t1, 2
+
+Word 5: 0x03E00008 -> 000000 | 11111 | 00000 | 00000 | 00000 | 001000
+        op=0, rs=31($ra), rt=0, rd=0, shamt=0, funct=0x08 -> jr $ra
+#+END_SRC
+
+Notice two quick recognition patterns on exams: =0x03E00008= is always =jr $ra= (function return), and any word starting with =0x000= with low 6 bits =000000= is a =sll= (or =nop= if all 32 bits are zero).
+
+* Immediate extension and 32-bit constant synthesis
+
+I-type instructions hold a 16-bit immediate that must widen to 32 bits before entering the ALU. Hardware chooses between *sign extension* and *zero extension* based on the opcode:
+
+- *Sign-extended* (=addi=, =addiu=, =slti=, =lw=, =sw=, =beq=, =bne=): replicates bit 15 across bits 31..16. Even =addiu= sign-extends =imm16= (the =u= disables overflow trapping, not sign extension).
+- *Zero-extended* (=andi=, =ori=, =xori=): fills bits 31..16 with zeros so bitwise masks operate on the lower 16 bits without corrupting the upper half.
+
+To load a full 32-bit constant such as =0x1234ABCD= into =$t0=, pair =lui= (loads upper 16 bits and clears lower 16 bits) with =ori= (zero-extends lower 16 bits):
+
+#+BEGIN_SRC text
+lui $t0, 0x1234       # op=0x0F, rs=0, rt=8, imm=0x1234 -> 0x3C081234 -> $t0=0x12340000
+ori $t0, $t0, 0xABCD  # op=0x0D, rs=8, rt=8, imm=0xABCD -> 0x3508ABCD -> $t0=0x1234ABCD
+#+END_SRC
+
+Run the block below to observe sign extension (=-1=), zero extension (=0x0000FFFF = 65535=), 32-bit synthesis (=0x00010005 = 65541=), and =sll= shift scaling (=262140=), and inspect the =Program= panel to see =0x3C080001= (=lui=) and =0x35080005= (=ori=).
+
+#+NAME: imm-and-pseudoinst
+#+BEGIN_SRC mips
+.text
+main:
+    lui  $t0, 0x0001          # 0x3C080001 -> $t0 = 0x00010000
+    ori  $t0, $t0, 0x0005     # 0x35080005 -> $t0 = 65541
+    addi $t1, $zero, -1       # sign-extended -> -1 (0xFFFFFFFF)
+    ori  $t2, $zero, 0xFFFF   # zero-extended -> 65535 (0x0000FFFF)
+    sll  $t3, $t2, 2          # 65535 << 2 = 262140
+
+    addi $a0, $t0, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t1, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t2, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 32
+    addi $v0, $zero, 11
+    syscall
+
+    addi $a0, $t3, 0
+    addi $v0, $zero, 1
+    syscall
+    addi $a0, $zero, 10
+    addi $v0, $zero, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 65541 -1 65535 262140
+
+* Branch and jump addressing
+
+Control-flow instructions cannot fit a full 32-bit target address inside a 32-bit word that already contains an opcode (and two registers for branches). MIPS exploits two facts: every instruction is word-aligned (low two bits are always =00=), and most control transfers stay nearby.
+
+** PC-relative branches
+
+Conditional branches (=beq=, =bne=) store a signed 16-bit *word* offset relative to =PC + 4= (the address of the next sequential instruction, because hardware increments =PC= during fetch):
+
+#+BEGIN_SRC text
+Encoding:  offset16 = (target - (PC + 4)) / 4
+Decoding:  target   = (PC + 4) + (sign_extend(offset16) << 2)
+#+END_SRC
+
+- Reach: signed 16-bit =offset16= spans =-32768= to =+32767= words (~-2^15~ to ~+2^15 - 1~ instructions), which equals =-131072= to =+131068= bytes (plus or minus 128 KiB) around =PC + 4=.
+- Backward branches produce a negative =offset16= encoded in 16-bit two's complement. For example, branching from ~PC = 0x00400024~ back to =0x00400004= gives ~(0x00400004 - 0x00400028) / 4 = -36 / 4 = -9 = 0xFFF7~.
+- Far-branch workaround: if a conditional branch target lies farther than 128 KiB away, the assembler inverts the branch condition to skip over an unconditional =j= instruction:
+
+#+BEGIN_SRC text
+Source (out of range):        Assembler rewrite:
+  beq $s0, $s1, FAR             bne $s0, $s1, SKIP
+                                j   FAR
+                              SKIP:
+#+END_SRC
+
+** Pseudodirect jumps and the 256 MiB boundary trap
+
+Unconditional jumps (=j=, =jal=) use J-type format with a 26-bit word address =target26=. Hardware drops the bottom two zero bits during encoding and restores them during execution, then borrows the top four bits from =PC + 4=:
+
+#+BEGIN_SRC diagram
+  (PC + 4)[31:28]        target26 (from J-word)         00
+ +---------------+-----------------------------------+------+
+ |    4 bits     |              26 bits              | 2 b  |
+ +---------------+-----------------------------------+------+
+ 31            28 27                                2 1    0
+                     = 32-bit jump target address
+#+END_SRC
+
+#+BEGIN_SRC text
+Encoding:  target26 = (target >> 2) & 0x03FFFFFF
+Decoding:  target   = ((PC + 4) & 0xF0000000) | (target26 << 2)
+#+END_SRC
+
+- Reach: a 28-bit byte span (~2^28 bytes = 256 MiB~) inside the 256 MiB aligned region selected by =(PC + 4)[31:28]=.
+- Boundary rollover trap: hardware uses =(PC + 4)[31:28]=, *not* =PC[31:28]=. If a =j= instruction sits at the very last word of region 0 (~PC = 0x0FFFFFFC~), then ~PC + 4 = 0x10000000~, whose upper nibble is =0x1=. That =j= instruction therefore jumps into the =0x1xxxxxxx= region and *cannot* jump back into =0x0xxxxxxx=.
+- Full 4 GiB escape hatch: =jr $reg= copies all 32 bits of =$reg= directly into =PC=. To jump anywhere in the 4 GiB virtual address space, load the 32-bit target with =lui= and =ori=, then execute =jr $reg=.
+
+** Verifying branch and jump words in the simulator
+
+Every instruction before =li $v0, 10= below is a real MIPS instruction (one 4-byte word each), starting at =0x00400000=. Run the block and check these three control-flow words in the =Program= panel:
+
+| Address | Instruction | Formula | Machine word |
+|---------+-------------+---------+--------------|
+| =0x00400014= | =beq $t0, $zero, done= | ~(0x00400028 - 0x00400018) / 4 = +4~ (=0x0004=) | =0x11000004= |
+| =0x00400024= | =bne $t0, $zero, loop= | ~(0x00400004 - 0x00400028) / 4 = -9~ (=0xFFF7=) | =0x1500FFF7= |
+| =0x00400028= | =j exit= | ~(0x00400030 >> 2) & 0x03FFFFFF = 0x0010000C~ | =0x0810000C= |
+
+#+NAME: branch-jump-encoding
+#+BEGIN_SRC mips
+.text
+main:
+    addi $t0, $zero, 3        # 0x00400000
+loop:
+    addi $a0, $t0, 0          # 0x00400004
+    addi $v0, $zero, 1        # 0x00400008
+    syscall                   # 0x0040000C
+    addi $t0, $t0, -1         # 0x00400010
+    beq  $t0, $zero, done     # 0x00400014 -> 0x11000004 (+4)
+    addi $a0, $zero, 32       # 0x00400018
+    addi $v0, $zero, 11       # 0x0040001C
+    syscall                   # 0x00400020
+    bne  $t0, $zero, loop     # 0x00400024 -> 0x1500FFF7 (-9)
+done:
+    j    exit                 # 0x00400028 -> 0x0810000C
+    addi $t0, $zero, 99       # 0x0040002C (skipped)
+exit:
+    addi $a0, $zero, 10       # 0x00400030
+    addi $v0, $zero, 11       # 0x00400034
+    syscall                   # 0x00400038
+    li   $v0, 10              # 0x0040003C
+    syscall                   # 0x00400040
+#+END_SRC
+
+#+RESULTS:
+: 3 2 1
+
+* The five MIPS addressing modes
+
+Every MIPS instruction locates its operands or next =PC= using one of five addressing modes.
+
+#+BEGIN_SRC diagram
+1. Immediate:      [ op | rs | rt |    imm16     ] -> constant value
+2. Register:       [ op | rs | rt | rd | sh | fn ] -> Reg[rs], Reg[rt]
+3. Base:           [ op | rs | rt |    imm16     ] -> Mem[Reg[rs] + imm16]
+4. PC-relative:    [ op | rs | rt |    imm16     ] -> (PC+4) + (imm16 << 2)
+5. Pseudodirect:   [ op |       target26         ] -> (PC+4)[31:28]:(t26<<2)
+#+END_SRC
+
+| Mode | Format | Operand or target formula | Reach or range | Example |
+|------+--------+---------------------------+----------------+---------|
+| Immediate | I | 16-bit constant embedded in =imm16= | =-32768=..=32767= (signed) or =0=..=65535= (unsigned) | =addi $t0, $t1, 12= |
+| Register | R | Value held in register =rs=, =rt=, or =rd= | Full 32-bit word (or 4 GiB target for =jr=) | =add $s0, $s1, $s2= |
+| Base (displacement) | I | Memory at =Reg[rs] + sign_extend(imm16)= | Plus or minus 32 KiB around =Reg[rs]= | =lw $s4, 84($s1)= |
+| PC-relative | I | =(PC + 4) + (sign_extend(imm16) << 2)= | Plus or minus 128 KiB (=2^15= words) from =PC + 4= | =bne $t0, $zero, loop= |
+| Pseudodirect | J | =(PC + 4)[31:28] : (target26 << 2)= | 256 MiB aligned region of =PC + 4= | =j exit= |
+
+* Pseudo-instructions and the build pipeline
+
+** Pseudo-instruction expansion
+
+The assembler accepts convenient pseudo-instructions that do not exist in hardware and translates each into one or more real MIPS instructions, using =$at= (register 1) as scratch space when needed.
+
+| Pseudo-instruction | Expansion | Notes |
+|--------------------+-----------+-------|
+| =move $t0, $t1= | =addu $t0, $zero, $t1= | 1 real instruction |
+| =nop= | =sll $zero, $zero, 0= | Encodes to =0x00000000= |
+| =li $t0, 42= | =addiu $t0, $zero, 42= | 1 instruction when value fits in 16 bits |
+| =li $t0, 0x12345678= | =lui $t0, 0x1234= then =ori $t0, $t0, 0x5678= | 2 instructions for 32-bit constant |
+| =la $t0, label= | =lui $at, upper(label)= then =ori $t0, $at, lower(label)= | 2 instructions; linker patches address |
+| =blt $t0, $t1, L= | =slt $at, $t0, $t1= then =bne $at, $zero, L= | 2 instructions; clobbers =$at= |
+
+Because a single pseudo-instruction can expand to 2 words, always count *expanded* real instructions when computing branch offsets by hand, and never leave live values in =$at=.
+
+** Four-stage translation pipeline
+
+A C program becomes a running process through four stages:
+
+- *Compiler:* translates C source into assembly (=.s=).
+- *Assembler:* expands pseudo-instructions, resolves local PC-relative branch offsets, and emits an object file (=.o=) with a symbol table and relocation records for unresolved external/static labels.
+- *Linker:* combines multiple =.o= files and libraries, assigns final absolute addresses to =.text= and =.data=, and patches =j=, =jal=, and =la= relocation entries into one executable.
+- *Loader:* reads the executable header, copies =.text= and =.data= into memory, initializes =$sp= and =$gp=, and jumps to =main=.
+
+* Drill
+
+- *Q1 (R-type encode):* Encode =sub $t3, $s0, $t1= into 8 hex digits. *Answer:* ~op=0, rs=16($s0), rt=9($t1), rd=11($t3), shamt=0, funct=0x22~ -> =0x02095822=.
+- *Q2 (Backward branch):* A =beq $t0, $t1, top= sits at =0x00400030= and =top= is at =0x00400010=. Compute =imm16= and the 32-bit hex word. *Answer:* ~PC+4 = 0x00400034~, delta ~-36 bytes = -9 words = 0xFFF7~ -> =0x1109FFF7=.
+- *Q3 (Jump rollover):* Can a =j= instruction at =PC = 0x0FFFFFFC= jump to =0x00400000=? Why or why not? *Answer:* No; ~PC + 4 = 0x10000000~, so ~(PC+4)[31:28] = 0x1=, locking =j= into =0x1xxxxxxx=. Use =lui=/=ori= + =jr=.
+- *Q4 (Disassemble):* Decode =0x2108FFFC= into MIPS assembly. *Answer:* ~op=8(addi), rs=8($t0), rt=8($t0), imm16=-4~ -> =addi $t0, $t0, -4=.
+- *Q5 (Linker vs assembler):* Why does the assembler need the linker to patch =j= and =la= addresses, whereas local =beq= offsets can be resolved by the assembler alone? *Answer:* =beq= uses PC-relative offsets between labels in the same file, which stay invariant when the file is relocated; =j= and =la= embed absolute addresses assigned only at link time.
+
+* Common traps
+
+- *Packing =rd, rs, rt= in assembly order:* R-type machine words always pack =rs=, then =rt=, then =rd=.
+- *Putting the shifted register in =rs= for =sll=/=srl=:* fixed shifts set =rs = 0= and place the source register in =rt=.
+- *Computing branch offsets from =PC= instead of =PC + 4=:* always subtract =PC + 4= from the target, then divide by 4.
+- *Forgetting to shift right by 2 on =j= and =jal=:* =target26= holds bits =[27:2]= of the byte address, not bits =[25:0]=.
+- *Ignoring pseudo-instruction expansion when counting addresses:* =la= and 32-bit =li= occupy 8 bytes (2 words), not 4 bytes.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026, Prof. Zhiyao XIE):
+- Lecture 3 (L3-mips-isa.md): Machine code formats, addressing modes, pseudo-instructions, build pipeline
+- Tutorial 4 (T4-MIPS-ISA-Part3.md), Lab 2 (Lab2-mips-isa.md), Homework 1 Q2
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Sections 2.5, 2.10, 2.12
+#+END_SRC

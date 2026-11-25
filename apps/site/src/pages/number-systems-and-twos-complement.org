@@ -1,0 +1,553 @@
+#+TITLE: Number Systems, Two's Complement, and Integer Arithmetic
+#+SUBTITLE: Positional bases, signed encodings, sign extension, overflow rules, and adder-subtractor hardware
+
+Hardware stores every integer as a fixed-width vector of bits. The bit pattern alone carries no inherent sign or base; meaning comes from the encoding convention and the instruction that operates on the register.
+
+* Positional number systems
+
+In any positional base =r=, a numeral =d_{k-1} ... d_1 d_0 . d_{-1} d_{-2} ...= evaluates to the weighted sum of =d_i * r^i=, where integer positions count leftward from =0= and fractional positions count rightward from =-1=.
+
+** Bases 2, 8, 10, and 16
+
+Digital circuits use base 2 (binary) because transistors switch between two voltage levels. Humans calculate in base 10 (decimal), while assembly programmers write base 16 (hexadecimal, digits =0..9= and =A..F=) or base 8 (octal, digits =0..7=) as compact groupings of binary bits.
+
+Memorizing key powers of two speeds up every exam conversion and memory-sizing problem:
+
+| Power | Exact value | Hex | Common name |
+|-------+-------------+-----+-------------|
+| =2^4= | 16 | =0x10= | 1 nibble |
+| =2^8= | 256 | =0x100= | 1 byte range |
+| =2^10= | 1,024 | =0x400= | 1 KiB |
+| =2^12= | 4,096 | =0x1000= | 4 KiB page |
+| =2^16= | 65,536 | =0x10000= | 16-bit range |
+| =2^20= | 1,048,576 | =0x100000= | 1 MiB |
+| =2^30= | 1,073,741,824 | =0x40000000= | 1 GiB |
+| =2^31= | 2,147,483,648 | =0x80000000= | 32-bit sign weight |
+| =2^32= | 4,294,967,296 | =0x100000000= | 4 GiB address space |
+
+Two methods convert a non-negative decimal integer into binary:
+
+- *Greedy power-of-2 subtraction:* subtract the largest power of 2 that fits, place a =1= in that bit column, and repeat until the remainder reaches =0=. For =18=: =18 - 16= leaves =2= (set =2^4=), then =2 - 2= leaves =0= (set =2^1=), producing =10010_2=.
+- *Repeated division by 2:* divide by =2= repeatedly, record each remainder, and read the remainders *bottom-up* (the final remainder is the MSB).
+
+| Step | Quotient | Remainder | Bit position |
+|------+----------+-----------+--------------|
+| 18 / 2 | 9 | 0 | bit 0 (LSB) |
+| 9 / 2 | 4 | 1 | bit 1 |
+| 4 / 2 | 2 | 0 | bit 2 |
+| 2 / 2 | 1 | 0 | bit 3 |
+| 1 / 2 | 0 | 1 | bit 4 (MSB) |
+
+Reading bottom-up gives =10010_2=, which equals =16 + 2 = 18=.
+
+** Fast binary, octal, and hex grouping
+
+Because =16= equals =2^4=, every 4-bit nibble translates directly to one hexadecimal digit without passing through decimal. Similarly, because =8= equals =2^3=, every 3-bit group maps to one octal digit.
+
+| Binary | Dec | Hex | Binary | Dec | Hex |
+|--------+-----+-----+--------+-----+-----|
+| =0000= | 0 | =0= | =1000= | 8 | =8= |
+| =0001= | 1 | =1= | =1001= | 9 | =9= |
+| =0010= | 2 | =2= | =1010= | 10 | =A= |
+| =0011= | 3 | =3= | =1011= | 11 | =B= |
+| =0100= | 4 | =4= | =1100= | 12 | =C= |
+| =0101= | 5 | =5= | =1101= | 13 | =D= |
+| =0110= | 6 | =6= | =1110= | 14 | =E= |
+| =0111= | 7 | =7= | =1111= | 15 | =F= |
+
+Always group bits from *right to left* (starting at the LSB) and pad the leftmost group with leading zeros.
+
+To convert =0b1101011111101= (13 bits) to hexadecimal, pad three leading zeros to reach 16 bits (=0001 1010 1111 1101=), then read off each nibble:
+
+| Binary nibble | Decimal value | Hex digit |
+|---------------+---------------+-----------|
+| =0001= | 1 | =1= |
+| =1010= | 10 | =A= |
+| =1111= | 15 | =F= |
+| =1101= | 13 | =D= |
+
+Concatenating the four digits yields =0x1AFD=. Converting hex back to binary reverses the lookup: expand every hex digit into *exactly* 4 bits, keeping interior leading zeros (for example, =0x5C0A= expands to =0101 1100 0000 1010_2=).
+
+** Binary fractional conversions (bridge to IEEE 754)
+
+Bits to the right of the binary point carry negative powers of two: =2^-1= (=0.5=), =2^-2= (=0.25=), =2^-3= (=0.125=), and =2^-4= (=0.0625=).
+
+To decode =100110.1101_2= into decimal, split at the binary point:
+
+- Integer part: =100110_2= evaluates to =32 + 4 + 2 = 38=.
+- Fractional part: =.1101_2= evaluates to =0.5 + 0.25 + 0 + 0.0625 = 0.8125=.
+- Combined value: =38.8125=.
+
+To convert a decimal fraction into binary, multiply the fractional part by =2= repeatedly, emit the resulting integer digit (=0= or =1=) *top-down*, and carry only the remaining fraction into the next step.
+
+Exact dyadic fractions (denominators equal to a power of 2) terminate cleanly:
+
+| Target | Step 1 | Step 2 | Step 3 | Binary result |
+|--------+--------+--------+--------+---------------|
+| =0.625= (=5/8=) | =0.625 x 2 -> 1.25= (=1=) | =0.25 x 2 -> 0.50= (=0=) | =0.50 x 2 -> 1.00= (=1=) | =0.101_2= |
+| =0.375= (=3/8=) | =0.375 x 2 -> 0.75= (=0=) | =0.75 x 2 -> 1.50= (=1=) | =0.50 x 2 -> 1.00= (=1=) | =0.011_2= |
+
+A terminating decimal fraction terminates in binary *if and only if* its reduced denominator is a power of 2. Because =0.1_10= (=1/10 = 1/(2 x 5)=) contains the prime factor =5=, repeated multiplication by =2= enters a permanent 4-step cycle:
+
+| Step | Product | Bit emitted | Next fraction |
+|------+---------+-------------+---------------|
+| 0.1 x 2 | 0.2 | =0= | 0.2 |
+| 0.2 x 2 | 0.4 | =0= | 0.4 |
+| 0.4 x 2 | 0.8 | =0= | 0.8 |
+| 0.8 x 2 | 1.6 | =1= | 0.6 |
+| 0.6 x 2 | 1.2 | =1= | 0.2 (cycle repeats) |
+
+Reading top-down gives the non-terminating binary fraction =0.1_10= as =0.0001100110011..._2=. Because IEEE 754 floating-point registers store a finite mantissa (23 fraction bits in single precision, 52 in double precision), both =0.1= and =0.2= must be rounded upon storage. Adding the two rounded binary approximations produces a tiny rounding residual, which is why =0.1 + 0.2= evaluates to =0.30000000000000004= rather than exact =0.3= in IEEE 754 double precision.
+
+* Unsigned integers and modular wrap-around
+
+An =n=-bit unsigned integer allocates all =n= bits to magnitude, representing =0= through =2^n - 1=. Unsigned integers model memory addresses, array sizes, bitmasks, and counts that cannot be negative.
+
+| Width | Range (decimal) | Range (hex) |
+|-------+-----------------+-------------|
+| 4-bit | =0 .. 15= | =0x0 .. 0xF= |
+| 6-bit | =0 .. 63= | =0x00 .. 0x3F= |
+| 8-bit | =0 .. 255= | =0x00 .. 0xFF= |
+| 16-bit | =0 .. 65,535= | =0x0000 .. 0xFFFF= |
+| 32-bit | =0 .. 4,294,967,295= | =0x00000000 .. 0xFFFFFFFF= |
+
+In unsigned addition, *carry-out = 1* from the MSB (=C_n= equals =1=) is the exact condition for unsigned overflow: the mathematical sum exceeds =2^n - 1=, and the =n=-bit register keeps only the sum modulo =2^n=.
+
+Consider 6-bit unsigned addition =26 + 38 = 64=:
+
+- =26= in 6 bits is =011010_2= (=16 + 8 + 2=).
+- =38= in 6 bits is =100110_2= (=32 + 4 + 2=).
+- Sum: =011010 + 100110= yields =1 000000_2=.
+
+The 6-bit result wraps to =000000_2= (=0=), while carry-out =C_6= (=1=) flags unsigned overflow. Similarly, unsigned subtraction =A - B= underflows whenever =A < B=: in 4-bit unsigned arithmetic, =3 - 5= wraps modulo 16 to =14= (=1110_2=).
+
+* Signed encodings compared
+
+Three historical encodings divide the =2^n= bit patterns between non-negative and negative integers. Placing all three side by side on 3 bits exposes why every modern ISA standardizes on two's complement.
+
+| 3-bit pattern | Unsigned | Sign-Magnitude | One's Complement | Two's Complement |
+|---------------+----------+----------------+------------------+------------------|
+| =000= | 0 | +0 | +0 | 0 |
+| =001= | 1 | +1 | +1 | +1 |
+| =010= | 2 | +2 | +2 | +2 |
+| =011= | 3 | +3 | +3 | +3 |
+| =100= | 4 | -0 | -3 | -4 |
+| =101= | 5 | -1 | -2 | -3 |
+| =110= | 6 | -2 | -1 | -2 |
+| =111= | 7 | -3 | -0 | -1 |
+
+At general width =n= bits and 32-bit MIPS width, the structural trade-offs are sharp:
+
+| Property | Sign-Magnitude | One's Complement | Two's Complement |
+|----------+----------------+------------------+------------------|
+| Zero encodings | Two (=+0=, =-0=) | Two (=+0=, =-0=) | One (=00...0=) |
+| =n=-bit range | =-(2^(n-1)-1) .. +(2^(n-1)-1)= | =-(2^(n-1)-1) .. +(2^(n-1)-1)= | =-2^(n-1) .. +(2^(n-1)-1)= |
+| 32-bit decimal range | =-2,147,483,647 .. +2,147,483,647= | =-2,147,483,647 .. +2,147,483,647= | =-2,147,483,648 .. +2,147,483,647= |
+| 32-bit hex extremes | =0xFFFFFFFF .. 0x7FFFFFFF= | =0x80000000 .. 0x7FFFFFFF= | =0x80000000 .. 0x7FFFFFFF= |
+| Negation rule | Flip MSB | Flip all bits (=~X=) | Flip all bits and add 1 (=~X + 1=) |
+| Adder hardware | Separate magnitude comparator | Adder plus end-around carry | Standard binary adder |
+
+Two's complement wins on every architectural metric:
+
+- *Single zero:* =0x00000000= is the sole representation of zero, so equality branches (=beq=, =bne=) compare raw bit patterns directly.
+- *Uniform addition hardware:* signed and unsigned addition execute on the exact same binary adder circuit without sign-dependent branching.
+- *Asymmetric range:* eliminating =-0= buys one additional negative value, =-2^(n-1)=. In 32-bit MIPS, =INT_MIN= (=-2,147,483,648=, =0x80000000=) has no positive counterpart because =INT_MAX= is =+2,147,483,647= (=0x7FFFFFFF=).
+- *Instant sign test:* the MSB is =1= for every negative integer and =0= for every non-negative integer.
+
+Visualize =n=-bit two's complement as a modular number wheel. On 4 bits, crossing the top seam (=1111 -> 0000=) is unsigned wrap-around (valid signed =-1 + 1 = 0=), while crossing the bottom seam (=0111 -> 1000=) is signed overflow (=+7 + 1 = -8=):
+
+#+NAME: twos-complement-wheel
+#+BEGIN_SRC diagram
+                    0000 (0)
+             1111 (-1) | 0001 (+1)     <-- unsigned seam (C_out=1)
+          1110 (-2)    |    0010 (+2)      valid in signed arithmetic
+        1101 (-3)      |      0011 (+3)
+       1100 (-4)       +       0100 (+4)
+        1011 (-5)      |      0101 (+5)
+          1010 (-6)    |    0110 (+6)
+             1001 (-7) | 0111 (+7)     <-- signed overflow seam
+                    1000 (-8)              (+7 + 1 -> -8, -8 - 1 -> +7)
+#+END_SRC
+
+* Two's complement conversion, negation, and extension
+
+Two's complement is a weighted positional code where bit =n-1= (the MSB) carries a *negative* weight of =-2^(n-1)= while bits =n-2= down to =0= carry standard positive weights =+2^(n-2) .. +2^0=.
+
+** Weighted MSB formula and invert-plus-one
+
+Two equivalent procedures convert between decimal and =n=-bit two's complement:
+
+- *Weighted MSB formula (bits to decimal):* sum the weights of all =1= bits, using =-2^(n-1)= for the MSB. For an 8-bit number, bit 7 contributes =-128= and bits 6..0 contribute =+64, +32, +16, +8, +4, +2, +1=.
+- *Invert-and-add-1 (negation in either direction):* =-X= equals =~X + 1= modulo =2^n=. Because =X + ~X= equals =11...1_2= (=-1=) for every bit string =X=, adding =1= to both sides gives =X + (~X + 1) = 0= modulo =2^n=.
+- *Right-to-left scan shortcut:* copy bits from the LSB leftward up to and including the first =1=, then invert every bit strictly to its left. This avoids manual carry propagation on paper.
+
+Check the boundary case =INT_MIN= (=0x80000000=): inverting gives =0x7FFFFFFF=, and adding =1= yields =0x80000000= again. Negating =-2^(n-1)= overflows back to itself because =+2^(n-1)= does not fit in =n= signed bits.
+
+** ExtraEx1 exact worked conversions
+
+The table below collects all six ELEC2350 ExtraEx1 conversions alongside their step-by-step derivations.
+
+| Input | Width | Invert-and-add-1 check | Weighted MSB check | Result |
+|-------+-------+------------------------+--------------------+--------|
+| =0b10101010= | 8-bit | =~10101010 + 1 -> 01010110= (=86=) | =-128 + 32 + 8 + 2= | =-86= |
+| =0b01000000= | 8-bit | MSB is =0= (non-negative) | =0 + 64= | =+64= |
+| =0b11111111= | 8-bit | =~11111111 + 1 -> 00000001= (=1=) | =-128 + 127= | =-1= |
+| =-173= | 32-bit | =+173 -> 0x000000AD=, =~ + 1 -> 0xFFFFFF53= | =-256 + 0x53= (=-256 + 83=) | =0xFFFFFF53= |
+| =238= | 32-bit | Non-negative: =14 x 16 + 14= | =0 + 238= | =0x000000EE= |
+| =-64= | 32-bit | =+64 -> 0x00000040=, =~ + 1 -> 0xFFFFFFC0= | =-256 + 0xC0= (=-256 + 192=) | =0xFFFFFFC0= |
+
+Walk through =-173= in 32 bits step by step:
+
+- Encode magnitude =+173=: =128 + 32 + 8 + 4 + 1= gives =1010 1101_2=, or =0x000000AD=.
+- Invert all 32 bits: =~0x000000AD= becomes =0xFFFFFF52= (each hex digit =d= maps to =15 - d=).
+- Add =1=: =0xFFFFFF52 + 1= gives =0xFFFFFF53=.
+
+Walk through =-64= in 32 bits using the same hex-complement trick:
+
+- Encode magnitude =+64= as =0x00000040=.
+- Invert every hex digit (=15 - d=): =0xFFFFFFBF=.
+- Add =1=: =0xFFFFFFBF + 1= gives =0xFFFFFFC0=.
+
+** Sign extension vs zero extension
+
+Widening an 8-bit byte or 16-bit halfword into a 32-bit register requires filling the newly added upper bits.
+
+- *Sign extension (signed integers):* replicate the original MSB into every new upper bit position. Adding one copy of the MSB preserves value because =-2^k= equals =-2^(k+1) + 2^k=; repeating this up to bit 31 leaves the numeric value invariant.
+- *Zero extension (unsigned integers and bitmasks):* fill every new upper bit with =0=.
+
+| Narrow pattern | Width | Sign-extended (32-bit) | Signed value | Zero-extended (32-bit) | Unsigned value |
+|----------------+-------+------------------------+--------------+------------------------+----------------|
+| =0x7F= | 8-bit | =0x0000007F= | =+127= | =0x0000007F= | =127= |
+| =0x80= | 8-bit | =0xFFFFFF80= | =-128= | =0x00000080= | =128= |
+| =0xFF= | 8-bit | =0xFFFFFFFF= | =-1= | =0x000000FF= | =255= |
+| =0xFFFB= | 16-bit | =0xFFFFFFFB= | =-5= | =0x0000FFFB= | =65,531= |
+
+In MIPS32, load and immediate instructions encode the extension policy directly in the opcode:
+
+| Extension policy | MIPS32 instructions |
+|------------------+---------------------|
+| *Sign-extend* | =lb=, =lh=, =addi=, =addiu=, =slti=, =sltiu=, =lw=/=sw= offsets |
+| *Zero-extend* | =lbu=, =lhu=, =andi=, =ori=, =xori= |
+
+** Shifts and power-of-2 scaling
+
+Bit shifts connect directly to sign extension and fast integer scaling:
+
+- *Shift left logical (=sll=):* shifts left by =k= bits and fills vacated low bits with =0=, multiplying by =2^k= modulo =2^32=.
+- *Shift right logical (=srl=):* shifts right by =k= bits and fills vacated high bits with =0=, implementing unsigned integer division by =2^k=.
+- *Shift right arithmetic (=sra=):* shifts right by =k= bits and replicates the sign bit into vacated high bits, preserving the sign of negative two's complement integers.
+
+| Input (32-bit) | Signed value | =sll 1= | =srl 1= | =sra 1= |
+|----------------+--------------+---------+---------+---------|
+| =0xFFFFFFFC= | =-4= | =0xFFFFFFF8= (=-8=) | =0x7FFFFFFE= (=2,147,483,646=) | =0xFFFFFFFE= (=-2=) |
+| =0xFFFFFFFB= | =-5= | =0xFFFFFFF6= (=-10=) | =0x7FFFFFFD= (=2,147,483,645=) | =0xFFFFFFFD= (=-3=) |
+
+Notice that =sra= rounds negative odd numbers toward negative infinity (=-5 >> 1= yields =-3=), whereas C signed division (=-5 / 2=) truncates toward zero (=-2=).
+
+The C verification lab below prints the exact 32-bit hex patterns for ExtraEx1, a 4-bit =C_in XOR C_out= overflow truth table across four classic operand pairs, and 32-bit sign versus zero extension of =0x80=, =0xFF=, and =0xFFFB=.
+
+#+NAME: twos-and-overflow-lab
+#+BEGIN_SRC c
+#include <stdint.h>
+#include <stdio.h>
+
+static void print_bin4(uint8_t v) {
+    for (int i = 3; i >= 0; i--) {
+        putchar(((v >> i) & 1u) ? '1' : '0');
+    }
+}
+
+static void check_add4(int8_t sa, int8_t sb) {
+    uint8_t a = (uint8_t)sa & 0x0Fu;
+    uint8_t b = (uint8_t)sb & 0x0Fu;
+    uint8_t low_sum = (a & 0x07u) + (b & 0x07u);
+    uint8_t c_in = (low_sum >> 3) & 1u;
+    uint8_t full_sum = a + b;
+    uint8_t c_out = (full_sum >> 4) & 1u;
+    uint8_t res = full_sum & 0x0Fu;
+    int8_t sres = (res & 0x08u) ? (int8_t)(res - 16) : (int8_t)res;
+    uint8_t s_ovf = c_in ^ c_out;
+
+    printf("  ");
+    print_bin4(a);
+    printf(" (%+d) + ", sa);
+    print_bin4(b);
+    printf(" (%+d) = ", sb);
+    print_bin4(res);
+    printf(" (%+d) | C_in=%u C_out=%u u_ovf=%u s_ovf=%u\n",
+           sres, c_in, c_out, c_out, s_ovf);
+}
+
+int main(void) {
+    int32_t a = -173;
+    int32_t b = 238;
+    int32_t c = -64;
+    int32_t x = 42;
+    int32_t neg_x = (int32_t)(~(uint32_t)x + 1u);
+
+    printf("ExtraEx1 32-bit two's complement:\n");
+    printf("  -173  = 0x%08X\n", (uint32_t)a);
+    printf("   238  = 0x%08X\n", (uint32_t)b);
+    printf("   -64  = 0x%08X\n", (uint32_t)c);
+    printf("  ~42+1 = %d (0x%08X)\n", neg_x, (uint32_t)neg_x);
+
+    printf("4-bit carry-in vs carry-out overflow table:\n");
+    check_add4(-1, 1);
+    check_add4(7, 1);
+    check_add4(-8, -1);
+    check_add4(3, 4);
+
+    int8_t s8_80 = (int8_t)0x80;
+    uint8_t u8_80 = 0x80u;
+    int8_t s8_ff = (int8_t)0xFF;
+    uint8_t u8_ff = 0xFFu;
+    int16_t s16_m5 = -5;
+    uint16_t u16_fb = 0xFFFB;
+
+    printf("Sign extension vs zero extension to 32 bits:\n");
+    printf("  0x80   sext=%+d (0x%08X)  zext=%u (0x%08X)\n",
+           (int32_t)s8_80, (uint32_t)(int32_t)s8_80,
+           (uint32_t)u8_80, (uint32_t)u8_80);
+    printf("  0xFF   sext=%+d (0x%08X)  zext=%u (0x%08X)\n",
+           (int32_t)s8_ff, (uint32_t)(int32_t)s8_ff,
+           (uint32_t)u8_ff, (uint32_t)u8_ff);
+    printf("  0xFFFB sext=%+d (0x%08X)  zext=%u (0x%08X)\n",
+           (int32_t)s16_m5, (uint32_t)(int32_t)s16_m5,
+           (uint32_t)u16_fb, (uint32_t)u16_fb);
+    return 0;
+}
+#+END_SRC
+
+#+RESULTS:
+: ExtraEx1 32-bit two's complement:
+:   -173  = 0xFFFFFF53
+:    238  = 0x000000EE
+:    -64  = 0xFFFFFFC0
+:   ~42+1 = -42 (0xFFFFFFD6)
+: 4-bit carry-in vs carry-out overflow table:
+:   1111 (-1) + 0001 (+1) = 0000 (+0) | C_in=1 C_out=1 u_ovf=1 s_ovf=0
+:   0111 (+7) + 0001 (+1) = 1000 (-8) | C_in=1 C_out=0 u_ovf=0 s_ovf=1
+:   1000 (-8) + 1111 (-1) = 0111 (+7) | C_in=0 C_out=1 u_ovf=1 s_ovf=1
+:   0011 (+3) + 0100 (+4) = 0111 (+7) | C_in=0 C_out=0 u_ovf=0 s_ovf=0
+: Sign extension vs zero extension to 32 bits:
+:   0x80   sext=-128 (0xFFFFFF80)  zext=128 (0x00000080)
+:   0xFF   sext=-1 (0xFFFFFFFF)  zext=255 (0x000000FF)
+:   0xFFFB sext=-5 (0xFFFFFFFB)  zext=65531 (0x0000FFFB)
+
+* Signed overflow and MIPS32 integer arithmetic
+
+Unsigned overflow and signed overflow are independent conditions computed from different wires of the same adder. Confusing them causes more exam point losses than any other topic in L2.
+
+** Why carry-out is ignored in two's complement
+
+In two's complement addition, a carry-out =C_n= equal to =1= does *not* signal signed overflow; it is discarded.
+
+Trace 5-bit signed subtraction =7 - 6= as =7 + (-6)=:
+
+- =+7= is =00111_2=.
+- =-6= is =~00110 + 1=, which gives =11001 + 1= or =11010_2=.
+- Sum: =00111 + 11010= yields =1 00001_2=.
+
+Dropping carry-out =C_5= (=1=) leaves =00001_2= (=+1=), which is exact. Because carry into the MSB is =C_4= (=1=) and carry out of the MSB is =C_5= (=1=), their XOR is =1 XOR 1= (=0=, no signed overflow).
+
+** Sign rule vs hardware carry rule
+
+Adding two operands of opposite sign can never overflow. Subtracting two operands of the same sign can never overflow. Signed overflow happens in exactly four cases:
+
+| Operation | Operand A | Operand B | Overflow result sign |
+|-----------+-----------+-----------+----------------------|
+| =A + B= | Positive | Positive | Negative |
+| =A + B= | Negative | Negative | Positive |
+| =A - B= | Positive | Negative | Negative |
+| =A - B= | Negative | Positive | Positive |
+
+Two rules detect all four cases identically:
+
+- *Sign-comparison rule (for hand checks):* same-sign operands in addition yield an opposite-sign result (for =A - B=, apply the rule to =A + (-B)=).
+- *Hardware MSB carry rule (for circuits):* signed overflow is =C_in_MSB XOR C_out_MSB= (=C_{n-1} XOR C_n=), whereas unsigned overflow is =C_out_MSB= (=C_n=).
+
+Check two 6-bit signed examples (valid signed range =-32 .. +31=):
+
+- *Positive overflow (=26 + 20 = 46=):* =011010 + 010100= yields =101110_2= (=-18=). Here =C_5= is =1= and =C_6= is =0=, so =C_5 XOR C_6= is =1= (signed overflow, while unsigned =C_6= is =0= with no overflow).
+- *Negative overflow (=-16 + (-18) = -34=):* =110000 + 101110= yields =1 011110_2= (=+30=). Here =C_5= is =0= and =C_6= is =1=, so =C_5 XOR C_6= is =1= (both signed and unsigned overflow).
+
+The 4-bit bit-level diagram below contrasts all three edge cases where carry-out alone misleads you:
+
+#+NAME: overflow-carry-cases
+#+BEGIN_SRC diagram
+Case A: (-1)+(+1)=0       Case B: (+7)+(+1)=-8      Case C: (-8)+(-1)=+7
+ C_out=1  C_in=1           C_out=0  C_in=1           C_out=1  C_in=0
+ carries: 1 1 1 1 0        carries: 0 1 1 1 0        carries: 1 0 0 0 0
+           1 1 1 1 (-1)              0 1 1 1 (+7)              1 0 0 0 (-8)
+         + 0 0 0 1 (+1)            + 0 0 0 1 (+1)            + 1 1 1 1 (-1)
+         ---------                 ---------                 ---------
+        (1)0 0 0 0 ( 0)           (0)1 0 0 0 (-8)           (1)0 1 1 1 (+7)
+ C_in XOR C_out = 0        C_in XOR C_out = 1        C_in XOR C_out = 1
+ Signed:   OK              Signed:   OVERFLOW        Signed:   OVERFLOW
+ Unsigned: OVERFLOW        Unsigned: OK              Unsigned: OVERFLOW
+#+END_SRC
+
+** Wrapping vs trapping in MIPS32
+
+MIPS32 provides two families of integer add/subtract instructions. Both compute the identical 32-bit binary sum inside the ALU; they differ only in whether =C_31 XOR C_32= being =1= triggers a processor exception:
+
+| Instruction family | Signed overflow behavior | Immediate extension | Typical C compiler use |
+|--------------------+--------------------------+---------------------+------------------------|
+| =addu=, =addiu=, =subu= | Wraps modulo =2^32= (no trap) | =addiu= sign-extends | Default for signed and unsigned C |
+| =add=, =addi=, =sub= | Traps (arithmetic exception) | =addi= sign-extends | Languages requiring overflow traps |
+
+The program below loads =INT_MAX= (=0x7FFFFFFF=, or =2,147,483,647=), adds =1= via =addiu= to wrap to =0x80000000= (=-2,147,483,648=), and subtracts =1= back via =subu= to return to =2,147,483,647=.
+
+#+NAME: mips-wrap-addu
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    lui   $t0, 0x7FFF
+    ori   $t0, $t0, 0xFFFF
+    addiu $t1, $t0, 1
+    li    $t2, 1
+    subu  $t3, $t1, $t2
+
+    addu  $a0, $t0, $zero
+    li    $v0, 1
+    syscall
+
+    li    $a0, 32
+    li    $v0, 11
+    syscall
+
+    addu  $a0, $t1, $zero
+    li    $v0, 1
+    syscall
+
+    li    $a0, 32
+    li    $v0, 11
+    syscall
+
+    addu  $a0, $t3, $zero
+    li    $v0, 1
+    syscall
+
+    li    $a0, 10
+    li    $v0, 11
+    syscall
+
+    li    $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 2147483647 -2147483648 2147483647
+
+The next MIPS block contrasts immediate extension directly: =addiu $t0, $zero, -1= sign-extends 16-bit =0xFFFF= to =0xFFFFFFFF= (=-1=), while =ori $t1, $zero, 65535= zero-extends 16-bit =0xFFFF= to =0x0000FFFF= (=65535=).
+
+#+NAME: mips-sext-zext-imm
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    addiu $t0, $zero, -1
+    ori   $t1, $zero, 65535
+
+    addu  $a0, $t0, $zero
+    li    $v0, 1
+    syscall
+
+    li    $a0, 32
+    li    $v0, 11
+    syscall
+
+    addu  $a0, $t1, $zero
+    li    $v0, 1
+    syscall
+
+    li    $a0, 10
+    li    $v0, 11
+    syscall
+
+    li    $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: -1 65535
+
+Replacing =addiu= with =add= on =0x7FFFFFFF + 1= raises a signed overflow trap. The CPU aborts the instruction before writing =$t2= and never executes the exit syscall, so no output is printed.
+
+#+NAME: mips-overflow-trap
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    lui  $t0, 0x7FFF
+    ori  $t0, $t0, 0xFFFF
+    li   $t1, 1
+    add  $t2, $t0, $t1
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+* Ripple-carry adder-subtractor hardware
+
+Because =A - B= equals =A + (~B) + 1= in two's complement, a single =n=-bit ripple-carry adder handles both addition and subtraction using one control wire =Sub= and =n= XOR gates:
+
+- When =Sub= is =0=: =B_i XOR 0= passes =B_i= unchanged and =C_0= is =0=, so the adder computes =A + B=.
+- When =Sub= is =1=: =B_i XOR 1= produces =~B_i= and =C_0= is =1=, so the adder computes =A + (~B) + 1=, which equals =A - B=.
+- One extra XOR gate taps =C_{n-1}= and =C_n= to drive the signed =Overflow= output.
+
+#+NAME: adder-subtractor-diagram
+#+BEGIN_SRC diagram
+Sub (0=add, 1=sub) ------------------------------------------------------+
+  |                     |                      |                         |
+  |   A_{n-1}  B_{n-1}  |     A_1      B_1     |     A_0      B_0        |
+  |      |        |     |      |        |      |      |        |         |
+  |      |      +---+   |      |      +---+    |      |      +---+       |
+  +------|----->|XOR|   +------|----->|XOR|    +------|----->|XOR|       |
+         |      +---+          |      +---+           |      +---+       |
+         |        |            |        |             |        |         |
+         v        v            v        v             v        v         |
+       +------------+        +------------+         +------------+       |
+ C_n <-|  FA_{n-1}  |<-C_{n-1}..   FA_1   |<-- C_1 -|    FA_0    |<- C_0-+
+  |    +------------+  |     +------------+         +------------+
+  |          |         |            |                      |
+  |          v         |            v                      v
+  |       S_{n-1}      |           S_1                    S_0
+  |                    |
+  |   +---+            |
+  +-->|XOR|<-----------+
+      +---+
+        |
+        v
+   Overflow (signed) = C_{n-1} XOR C_n
+#+END_SRC
+
+In this ripple-carry design, each full adder must wait for the carry from the bit to its right, giving worst-case propagation delay proportional to =n= full-adder stages (=O(n)=). For unsigned addition (=Sub= is =0=), =C_n= directly signals unsigned overflow; for signed operations, read =C_{n-1} XOR C_n=.
+
+* Drill
+
+Solve each exam-style problem under timed conditions before checking the verified answer inline.
+
+- *Q1 (Binary to hex):* Convert =0b10110110110110= (14 bits) to hexadecimal. *Answer:* pad two leading zeros (=0010 1101 1011 0110=) to get =0x2DB6=.
+- *Q2 (8-bit two's complement):* Decode =0b10011011= as an 8-bit signed two's-complement integer and as an unsigned integer. *Answer:* signed =-128 + 16 + 8 + 2 + 1 = -101=; unsigned =155=.
+- *Q3 (32-bit negative encoding):* Encode =-173= and =-64= in 32-bit hexadecimal two's complement. *Answer:* =-173 = 0xFFFFFF53=, =-64 = 0xFFFFFFC0=.
+- *Q4 (Carry-in vs carry-out overflow):* Add 4-bit two's-complement =0110 (+6)= and =0101 (+5)=. State =C_in_MSB=, =C_out_MSB=, signed overflow, and unsigned overflow. *Answer:* sum =1011 (-5)=, =C_in = 1=, =C_out = 0=; signed overflow =1 XOR 0 = 1= (yes), unsigned overflow =C_out = 0= (no).
+- *Q5 (Binary fraction):* Convert =0.6875_10= to binary. *Answer:* =0.6875 = 11/16 = 8/16 + 2/16 + 1/16 = 0.1011_2=.
+- *Q6 (MIPS extension):* Compare the 32-bit register value produced by =addiu $t0, $zero, -1= versus =ori $t1, $zero, 0xFFFF=. *Answer:* =addiu= sign-extends to =0xFFFFFFFF= (=-1=); =ori= zero-extends to =0x0000FFFF= (=65535=).
+
+* Common traps
+
+- *Grouping binary bits from left to right when converting to hex:* always group from the LSB (right to left) and pad leading zeros on the left.
+- *Treating carry-out =C_n = 1= as signed overflow:* =C_n= signals *unsigned* overflow; *signed* overflow is =C_{n-1} XOR C_n=.
+- *Assuming =addiu= zero-extends its immediate:* =addiu= still sign-extends its 16-bit immediate; the =u= suppresses the signed overflow trap.
+- *Forgetting that =-INT_MIN= overflows:* in 32-bit two's complement, =-(-2^31)= wraps back to =-2^31= (=0x80000000=).
+- *Assuming =sra= matches C signed division on negative odd numbers:* =sra= floors toward negative infinity (=-5 >> 1 = -3=), while C truncates toward zero (=-5 / 2 = -2=).
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026, Prof. Zhiyao XIE):
+- Lecture 2 (L2-arithmetic-1.md): Positional systems, two's complement, sign extension, overflow, adder-subtractor
+- Tutorial 1 (T1-Number-System.md) and ExtraEx1 (worked conversions)
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Sections 2.4, 3.1-3.2
+#+END_SRC

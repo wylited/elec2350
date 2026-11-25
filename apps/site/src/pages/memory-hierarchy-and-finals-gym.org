@@ -1,0 +1,470 @@
+#+TITLE: Memory Hierarchy (Caches) and the Finals Exam Gym
+#+SUBTITLE: Locality, direct-mapped and set-associative caches, AMAT, plus timed drills across all five ELEC2350 final exam shapes
+
+A fast pipeline stalls whenever memory cannot
+feed instructions and data at one word per
+cycle. Part I covers the memory hierarchy, cache
+addressing, multi-word block traces, set
+associativity, split I/D-cache CPI, and AMAT
+(ELEC2350 Lecture 8 covers Weeks 12 and 13; this
+section is grounded in Patterson and Hennessy
+Sections 5.1 through 5.3). Part II is a timed
+finals gym covering all five ELEC2350 exam
+shapes, a rapid-fire 8-question mock mini-final,
+and a complete memorize-vs-derive table.
+
+* Memory hierarchy and the principle of locality
+
+Processor clock periods shrink far faster than
+DRAM latency. An ALU instruction runs in roughly
+0.5 ns (1 cycle), while a DRAM read takes 50 to
+100 ns (100 to 200 cycles).
+
+| Level | Tech | Size | Latency | Manager |
+|---+---+---+---+---|
+| Regs | Flip-flops | 128 B | 0.5 ns (1 cyc) | Compiler |
+| L1 | SRAM | 16-64 KiB | 1-2 ns | Hardware |
+| RAM | DRAM | 8-64 GiB | 50-100 ns | OS / HW |
+| Disk | SSD / HDD | 512G-TiB | 50 us-10 ms | OS |
+
+Caches bridge this gap by exploiting two forms
+of *locality*:
+
+- *Temporal locality*: reusing the same address soon (loop counters, stack top, loop code); caches keep recent blocks close to the CPU.
+- *Spatial locality*: accessing nearby addresses soon (array walks, straight-line code); caches fetch a full multi-word *block* on each miss.
+
+* Direct-mapped cache anatomy
+
+In a *direct-mapped* cache, each memory block
+maps to one set:
+~index = block_address mod num_blocks~. Hardware
+splits every 32-bit byte address into three
+fields from LSB to MSB:
+
+- *Offset*: ~log2(block_bytes)~ (16 B, 4 words -> 4 bits: =[3:2]= word, =[1:0]= byte).
+- *Index*: ~log2(num_sets)~; for direct-mapped, ~num_sets = cache_size / block_size~.
+- *Tag*: ~32 - index_bits - offset_bits~ verifies the resident block matches the requested address.
+
+For a 16 KiB direct-mapped cache with 16-byte
+blocks, ~num_blocks = 16384 / 16 = 1024~, giving
+~index = 10~, ~offset = 4~, and
+~tag = 32 - 10 - 4 = 18~.
+
+#+NAME: dm-cache-diagram
+#+BEGIN_SRC diagram
+32-bit address (16 KiB direct-mapped, 16B blocks, 1024 sets):
++---------------------+----------------+-----------+
+|     Tag [31:14]     |  Index [13:4]  | Off [3:0] |
+|       18 bits       |    10 bits     |  4 bits   |
++----------+----------+-------+--------+-----------+
+           |                  v selects 1 of 1024 sets
+           |   +---+----------+---------------------+
+           |   | V | Tag (18) | Data (16 bytes)     |
+           |   +---+----------+---------------------+
+           |     |      |
+           v     |      v
+         +---+   |   (compare)
+         | = |<--+------'
+         +-+-+   |
+           |     v
+           +-->[AND]--> Hit (1) / Miss (0)
+#+END_SRC
+
+A lookup hits only when *both* Valid
+~V = 1~ and stored tag equals address tag. On
+reset, all Valid bits start at =0=.
+
+** Total cache SRAM size
+
+Advertised capacity (16 KiB) counts *data bytes*
+only. Total SRAM bits also include Valid, Dirty
+(write-back), and Tag:
+
+- Formula: ~total_bits = num_blocks * (1 + dirty + tag_bits + block_bytes * 8)~.
+- 16 KiB write-back (1024 blocks, 1 V, 1 D, 18 tag, 128 data): ~1024 * 148 = 151552 bits = 18.5 KiB~.
+- Write-through (~dirty = 0~): ~1024 * 147 = 150528 bits = 18816 B~.
+
+** Address decomposition in C
+
+Run this C block to decompose four MIPS
+addresses for the 16 KiB, 16-byte-block
+direct-mapped cache. Notice that =0x10010000=
+and =0x10010004= share tag and index (spatial
+hit), while =0x10010000= and =0x10014000= are 16
+KiB apart and collide on index =0= with
+different tags (conflict miss).
+
+#+NAME: cache-address-split
+#+BEGIN_SRC c
+#include <stdio.h>
+#include <stdint.h>
+
+int main(void) {
+    uint32_t addrs[4] = {
+        0x10010000u,
+        0x10010004u,
+        0x10014000u,
+        0x10010018u
+    };
+    for (int i = 0; i < 4; i++) {
+        uint32_t a = addrs[i];
+        uint32_t offset = a & 0xFu;
+        uint32_t index  = (a >> 4) & 0x3FFu;
+        uint32_t tag    = a >> 14;
+        printf("0x%08X -> tag=0x%05X index=%u offset=%u\n",
+               a, tag, index, offset);
+    }
+    return 0;
+}
+#+END_SRC
+
+#+RESULTS:
+: 0x10010000 -> tag=0x04004 index=0 offset=0
+: 0x10010004 -> tag=0x04004 index=0 offset=4
+: 0x10014000 -> tag=0x04005 index=0 offset=0
+: 0x10010018 -> tag=0x04004 index=1 offset=8
+
+** Multi-word block trace: spatial locality in action
+
+Trace a 4-set direct-mapped cache using *16-byte*
+blocks (4 words per block, 64 B total), initially
+empty, on byte addresses
+=0x00, 0x04, 0x08, 0x10, 0x40, 0x0C, 0x44=. Here
+~off = [3:0]~, ~set = [5:4]~, and
+~tag = [31:6]~.
+
+| Ref | Addr | Tag | Set | Off | Res | Type | Action |
+|---+---+---+---+---+---+---+---+
+| 1 | =0x00= | 0 | 0 | 0 | Miss | Cold | set[0] <- 0x00..0F (t=0) |
+| 2 | =0x04= | 0 | 0 | 4 | Hit | - | spatial hit in 0x00..0F |
+| 3 | =0x08= | 0 | 0 | 8 | Hit | - | spatial hit in 0x00..0F |
+| 4 | =0x10= | 0 | 1 | 0 | Miss | Cold | set[1] <- 0x10..1F (t=0) |
+| 5 | =0x40= | 1 | 0 | 0 | Miss | Cold | evicts t=0; 0x40..4F |
+| 6 | =0x0C= | 0 | 0 | 12 | Miss | Conf | evicts t=1; 0x00..0F |
+| 7 | =0x44= | 1 | 0 | 4 | Miss | Conf | evicts t=0; 0x40..4F |
+
+Notice both effects in one trace: =0x04= and
+=0x08= hit on the 16-byte block loaded by
+=0x00=, then =0x40= evicts set =0=
+(=0x00..0x0F=), causing conflict misses on
+=0x0C= and =0x44= (hit rate ~2 / 7 = 28.6%~).
+
+* Associativity, the 3Cs, write policies, and AMAT
+
+Higher associativity cuts conflict misses by
+giving each set multiple ways. Doubling ways (at
+fixed cache and block size) halves sets, shrinks
+~index_bits~ by 1, and grows ~tag_bits~ by 1.
+
+| 16 KiB, 16B blocks | Ways | Sets | Tag | Idx | Off | Cmps |
+|---+---+---+---+---+---+---|
+| Direct-mapped | 1 | 1024 | 18 | 10 | 4 | 1 |
+| 2-way set-assoc | 2 | 512 | 19 | 9 | 4 | 2 |
+| 4-way set-assoc | 4 | 256 | 20 | 8 | 4 | 4 |
+| Fully associative | 1024 | 1 | 28 | 0 | 4 | 1024 |
+
+#+NAME: two-way-cache-diagram
+#+BEGIN_SRC diagram
+16 KiB cache, 16B blocks, 2-way set-associative (512 sets):
++----------------------+---------------+-----------+
+|     Tag [31:13]      | Index [12:4]  | Off [3:0] |
+|       19 bits        |    9 bits     |  4 bits   |
++----------------------+------+--------+-----------+
+                              | selects 1 of 512 sets
+          +-------------------+-------------------+
+          v Way 0                                 v Way 1
+  +---+---------+-----------+         +---+---------+-----------+
+  | V | Tag(19) | Data(16B) |         | V | Tag(19) | Data(16B) |
+  +---+---------+-----------+         +---+---------+-----------+
+          |                                       |
+          +--> [Cmp0 & V0] --> [OR] <-- [Cmp1 & V1] <--+
+                                 |
+                             Hit / Miss
+#+END_SRC
+
+** LRU replacement and 1-way vs 2-way conflict relief
+
+When all ways in a set are valid on a miss,
+hardware picks a victim way using *LRU* (Least
+Recently Used):
+
+- 2-way needs 1 LRU bit per set; 4-way tracks recency order (or 3-bit tree pseudo-LRU) to evict the oldest way.
+- On word sequence =0, 1, 8, 0, 1, 9, 8, 0= in an 8-block cache: direct-mapped thrashes set =0= (~1/8 = 12.5%~ hits, 3 conflict misses), while 2-way (4 sets x 2 ways) keeps =0= and =8= together in set =0= (~4/8 = 50.0%~ hits, 0 conflict misses).
+
+| Word addr | 1-way (8 sets) | 2-way (4 sets x 2) |
+|---+---+---|
+| 0, 1, 8 | Miss, Miss, Miss | Miss, Miss, Miss |
+| 0, 1, 9 | Conf, Hit, Miss | Hit, Hit, Miss |
+| 8, 0 | Conf, Conf | Hit, Hit |
+
+** The 3Cs and block size trade-off
+
+- *Compulsory (cold) misses*: first-ever access to a block; reduced by larger blocks via spatial locality.
+- *Capacity misses*: working set exceeds total cache size even when fully associative; reduced only by a larger cache.
+- *Conflict misses*: competing blocks map to one set while other sets sit idle; eliminated by higher associativity.
+- *Block size trade-off*: larger blocks cut cold misses, but raise miss penalty and shrink block count (raising conflicts).
+
+** Write policies
+
+- *Write-through* (write hit): update cache and lower memory immediately; paired with *no-write-allocate* on write miss.
+- *Write-back* (write hit): update cache only and set *Dirty bit* =1=, writing back only on eviction; paired with *write-allocate*.
+
+** AMAT and split I-cache + D-cache CPI
+
+Average Memory Access Time (*AMAT*) measures
+expected latency per memory access:
+
+- Single-level AMAT: ~AMAT = Hit_Time + Miss_Rate * Miss_Penalty~. With ~1~, ~4%~, ~100~: ~AMAT = 1 + 0.04 * 100 = 5 cycles~.
+- Two-level AMAT: ~Hit_L1 + MR_L1 * (Hit_L2 + MR_L2_local * Pen_DRAM)~. With ~1~, ~4%~, ~10~, ~25%~, ~100~: ~AMAT = 2.4 cycles~.
+
+Real MIPS pipelines split L1 into separate
+*I-cache* and *D-cache* units. Every instruction
+fetches from I-cache (frequency =1.0=), while
+only loads and stores access D-cache (frequency
+~Mem_Insn_Freq~):
+
+- Formula: ~CPI_actual = CPI_base + (I_miss * Pen) + (Mem_Freq * D_miss * Pen)~.
+- P&H Section 5.3 example: ~CPI_base = 2.0~, ~I_miss = 2%~, ~D_miss = 4%~, ~36%~ loads/stores, ~Pen = 100 cycles~.
+- I-cache stalls: ~0.02 * 100 = 2.00~; D-cache stalls: ~0.36 * 0.04 * 100 = 1.44~.
+- Total: ~CPI_actual = 2.0 + 2.0 + 1.44 = 5.44~, slowing the CPU by ~5.44 / 2.0 = 2.72x~ vs ideal memory.
+
+* Finals-gym self-check in MIPS
+
+Hand-trace the program below before running it.
+It combines word-array indexing (=sll= + =lw=),
+a =slt= loop, =andi= zero-extension vs =addi=
+sign-extension, and a leaf =jal= call. Predict
+the three printed numbers and hand-encode
+=add $s0, $s0, $t3= and =bne $t1, $t2, loop=.
+
+#+NAME: finals-self-check
+#+BEGIN_SRC mips
+.data
+arr: .word 4, 9, 15, 22
+
+.text
+main:
+    la   $t0, arr          # base address of arr
+    li   $t1, 0            # i = 0
+    li   $t2, 4            # n = 4
+    li   $s0, 0            # sum = 0
+
+loop:
+    slt  $t4, $t1, $t2     # $t4 = (i < 4)
+    beq  $t4, $zero, done
+    sll  $t3, $t1, 2       # byte offset = i * 4
+    add  $t3, $t0, $t3     # &arr[i]
+    lw   $t3, 0($t3)       # arr[i]
+    add  $s0, $s0, $t3     # sum += arr[i]
+    addi $t1, $t1, 1       # i++
+    bne  $t1, $t2, loop    # repeat while i is less than 4
+
+done:
+    addi $t5, $zero, -1    # 0xFFFFFFFF (sign-extended)
+    andi $s1, $t5, 0x00FF  # 0x000000FF = 255 (zero-extended)
+
+    add  $a0, $s0, $zero   # arg = sum (50)
+    jal  double_val        # $v0 = 100
+    add  $s2, $v0, $zero
+
+    add  $a0, $s0, $zero   # print 50
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+
+    add  $a0, $s1, $zero   # print 255
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+
+    add  $a0, $s2, $zero   # print 100
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+double_val:
+    add  $v0, $a0, $a0     # leaf: return 2 * a0
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 50 255 100
+
+Verification against the Registers and Program
+panels:
+
+- Exit registers: ~$s0 = 50~, ~$s1 = 255~, ~$s2 = 100~, ~$t1 = 4~.
+- =add $s0, $s0, $t3=: ~op=0, rs=16, rt=11, rd=16, shamt=0, funct=32~ -> =0x020B8020=.
+- =bne $t1, $t2, loop=: =loop= is 8 words above =PC + 4= (~imm = -8 = 0xFFF8~), ~op=5, rs=9, rt=10~ -> =0x152AFFF8=.
+
+* The ELEC2350 finals exam gym
+
+Every ELEC2350 final exam is built from five
+recurring problem shapes. Practice each shape
+under its target time limit and verify every
+step against the worked solutions.
+
+** Shape 1: Convert (10 minutes)
+
+Drill prompts: convert =-45= to 8-bit 2's
+complement, convert =-45.75= to IEEE 754 single
+hex, and decode =0xC1A80000=.
+
+| Format | Bits | Range | Overflow / special |
+|---+---+---+---|
+| Unsigned | n | ~0..2^n-1~ | Carry out of MSB |
+| 2'sC | n | ~-2^(n-1)..2^(n-1)-1~ | Same signs -> opp sign |
+| IEEE 754 | 32 | 1 s, 8 e, 23 f | ~E=0~ zero, ~E=255~ Inf |
+
+- 8-bit 2'sC of =-45=: ~45 = 00101101~, invert ~11010010~, +1 -> ~11010011~ (=0xD3=).
+- IEEE 754 =-45.75=: ~S=1~, ~45.75 = 1.0110111 * 2^5~, ~E = 132 (10000100)~, ~F = 01101110...~ -> =0xC2370000=.
+- Decode =0xC1A80000=: ~S=1~, ~E = 131 (e=4)~, ~F = 0101_2 = 0.3125~ -> ~-1.3125 * 16 = -21.0~.
+
+** Shape 2: Encode and decode (10 minutes)
+
+Drill prompts: encode =add $t0, $s1, $s2=,
+encode =bne $t0, $t1, loop= at =0x0040001C=
+jumping to =0x00400010=, encode =j 0x00400100=,
+and decode =0x8E28000C=.
+
+| Type | =[31:26]= | =[25:21]= | =[20:16]= | =[15:11]= | =[10:6]= | =[5:0]= |
+|---+---+---+---+---+---+---|
+| R | op(6) | rs(5) | rt(5) | rd(5) | sh(5) | fn(6) |
+| I | op(6) | rs(5) | rt(5) | imm (16 bits) |||
+| J | op(6) | target (26 bits) |||||
+
+- R-type =add $t0, $s1, $s2=: ~op=0, rs=17, rt=18, rd=8, shamt=0, funct=32~ -> =0x02324020=.
+- Backward =bne $t0, $t1, loop=: ~PC+4 = 0x00400020~, delta ~-16/4 = -4 = 0xFFFC~, ~op=5, rs=8, rt=9~ -> =0x1509FFFC=.
+- J-type =j 0x00400100=: drop top 4 and low 2 bits -> =0x0100040=, ~op=2~ -> =0x08100040=.
+- Decode =0x8E28000C=: ~op=35 (lw), rs=17 ($s1), rt=8 ($t0), imm=12~ -> =lw $t0, 12($s1)=.
+
+** Shape 3: Trace and procedures (15 minutes)
+
+Drill prompt: =sum_down(n)= pushes a 12-byte
+frame (=$ra=, =$s0=, =$a0=), returns =0= if
+~n == 0~, else ~n + sum_down(n - 1)~. Trace
+=sum_down(3)= from ~$sp = 0x7fffeffc~.
+
+| Step | Event | =$sp= after | =$ra= | =$a0= | =$v0= |
+|---+---+---+---+---+---+
+| Entry | main -> 3 | =0x7fffeffc= | - | - | - |
+| Call 1 | push(3) | =0x7fffeff0= | =RA_m= | 3 | - |
+| Call 2 | push(2) | =0x7fffefe4= | =RA_r= | 2 | - |
+| Call 3 | push(1) | =0x7fffefd8= | =RA_r= | 1 | - |
+| Call 4 | push(0) | =0x7fffefcc= | =RA_r= | 0 | - |
+| Base | pop(0) | =0x7fffefd8= | =RA_r= | - | 0 |
+| Unw 1 | pop(1) | =0x7fffefe4= | =RA_r= | 1 | 1 |
+| Unw 2 | pop(2) | =0x7fffeff0= | =RA_r= | 2 | 3 |
+| Unw 3 | pop(3) | =0x7fffeffc= | =RA_m= | 3 | 6 |
+
+- Lowest =$sp=: ~0x7fffeffc - 4 * 12 = 0x7fffeffc - 0x30 = 0x7fffefcc~.
+- Epilogue check: restore =$s0= and =$ra=, add 12 to =$sp=, set =$v0=, execute =jr $ra=.
+
+** Shape 4: Datapath, control, faults, and pipeline timing (20 minutes)
+
+Drill prompts: fill the 9-signal control table,
+diagnose stuck-at faults (including =ALUSrc=
+stuck-at-1), and time 4 instructions on a
+5-stage pipeline with forwarding.
+
+| Insn | RegD | ALUS | M2R | RegW | MemR | MemW | Br | Op1 | Op0 |
+|---+---+---+---+---+---+---+---+---+---|
+| R | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
+| =lw= | 0 | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| =sw= | X | 1 | X | 0 | 0 | 1 | 0 | 0 | 0 |
+| =beq= | X | 0 | X | 0 | 0 | 0 | 1 | 0 | 1 |
+
+| Fault | Works | Fails and why |
+|---+---+---|
+| ~ALUSrc=1~ | =lw=, =sw= | R and =beq= use sign-ext imm, not =$rt= |
+| ~RegWr=0~ | =sw=, =beq= | R and =lw= never write register file |
+| ~MemRd=0~ | R, =sw=, =beq= | =lw= reads garbage instead of memory |
+| ~Branch=0~ | R, =lw=, =sw= | =beq= never branches when Zero = 1 |
+
+Pipeline drill: =lw $t0, 0($s0)=,
+=add $t1, $t0, $t2=, =sub $t3, $t1, $t4=,
+=sw $t3, 4($s0)=. Forwarding handles =add= to
+=sub= and =sub= to =sw= (0 stalls), while =lw=
+to =add= is a *load-use hazard* costing 1 stall:
+~5 + (4 - 1) + 1 = 9 cycles~.
+
+- Control hazards: under predict-not-taken, moving branch comparison from MEM to ID cuts misprediction flush cost from 3 bubbles to 1 bubble.
+
+#+NAME: pipeline-hazard-diagram
+#+BEGIN_SRC diagram
+Cycle:             1   2   3   4   5   6   7   8   9
+lw  $t0, 0($s0)   IF  ID  EX  ME  WB
+add $t1, $t0, $t2     IF  ID  **  EX  ME  WB  (MEM->EX, 1 stall)
+sub $t3, $t1, $t4         IF  **  ID  EX  ME  WB  (EX->EX)
+sw  $t3, 4($s0)               --  IF  ID  EX  ME  WB  (EX->EX)
+#+END_SRC
+
+** Shape 5: Evaluate performance and cache (15 minutes)
+
+- Weighted CPI: 40% ALU (1), 25% load (5), 15% store (4), 20% branch (3) -> ~CPI = 0.40 + 1.25 + 0.60 + 0.60 = 2.85~.
+- Two CPUs (same IC): A (2.0 GHz, CPI 1.6) vs B (3.0 GHz, CPI 2.2) -> ~Time_A / Time_B = 0.80 / 0.7333 = 1.09x~ (B is 9% faster).
+- Amdahl ceiling: loads take 40% of runtime; infinite load speedup caps overall speedup at ~1 / (1 - 0.40) = 1.67x~.
+- Cache + AMAT: 32 KiB direct-mapped, 64B blocks -> 512 sets, ~off=6, idx=9, tag=17~; ~Hit=1, MR=2%, Pen=80~ -> ~AMAT = 2.6 cyc~.
+
+** Rapid-fire 8-question mock mini-final
+
+Work all eight items in 12 minutes without
+notes, then check each inline answer:
+
+- Decode IEEE 754 =0x41B80000=. Answer: ~S=0, E=131 (e=4), F=0111_2=0.4375~ -> ~+1.4375 * 16 = +23.0~.
+- Encode =addi $t1, $s0, -4=. Answer: ~op=8, rs=16, rt=9, imm=0xFFFC~ -> =0x2209FFFC=.
+- Recursive 16-byte frame from ~$sp = 0x7fffeffc~ at depth 5. Lowest =$sp=? Answer: ~0x7fffeffc - 0x50 = 0x7fffefac~.
+- Control signal =MemtoReg= stuck at =0=. What breaks? Answer: =lw= breaks (writes ALU address instead of memory data); R, =sw=, =beq= work.
+- 6-instruction block with 2 load-use hazards (full forwarding). Total cycles? Answer: ~5 + (6 - 1) + 2 = 12 cycles~.
+- Amdahl: 5x speedup on a component taking 50% of runtime. Overall speedup? Answer: ~1 / (0.50 + 0.50 / 5) = 1.67x~.
+- 64 KiB 4-way set-associative cache, 32-byte blocks. Tag/index/offset bits? Answer: 2048 blocks, 512 sets -> ~tag=18, idx=9, off=5~.
+- Split I/D cache: ~CPI_base=1.5, I_miss=1%, D_miss=5%, 30% mem, Pen=60~. ~CPI_actual~? Answer: ~1.5 + 0.6 + 0.9 = 3.0~ (2.0x slower).
+
+** Pacing a 120-minute final
+
+- First 70 min: complete one clean pass across all five shapes (10 + 10 + 15 + 20 + 15 min).
+- Next 30 min: verify high-error math (IEEE 754 bit groups, ~PC+4~ branch deltas, balanced =$sp=, split I/D CPI).
+- Final 20 min: reserve for multi-part datapath faults or cache trace tables.
+
+* Memorize vs derive on exam day
+
+Keep raw memorization small and derive
+everything else cleanly from invariants.
+
+| Memorize cold | Derive on the spot |
+|---+---|
+| IEEE 754: 1 s, 8 e (bias 127), 23 f | Hex bit patterns from binary |
+| Regs: =$v0= 2, =$a0= 4, =$t0= 8, =$s0= 16, =$sp= 29, =$ra= 31 | Any register ID by offset |
+| Opcodes: R=0, j=2, jal=3, beq=4, bne=5, addi=8, lw=35, sw=43 | Full 32-bit machine word |
+| Branch: ~target = (PC + 4) + 4 * imm~ | Backward 16-bit 2'sC offset |
+| Single-cycle 9-signal control table | Instructions broken by faults |
+| ~CPU_Time = IC * CPI * Clock_Period~ | Speedup and Amdahl ceiling |
+| ~AMAT = Hit_Time + Miss_Rate * Pen~ | Split I/D-cache ~CPI_actual~ |
+| ~tag = 32 - index - offset~ | Total SRAM bits (V, D, tag, data) |
+
+* Common traps
+
+- Computing branch offsets from =PC= instead of =PC + 4=, making every backward branch off by 1 word.
+- Counting total cache SRAM bits using only data bytes and omitting Valid, Dirty, and Tag bits.
+- Multiplying I-cache miss rate by ~Mem_Insn_Freq~ in split-cache CPI (every instruction fetches from I-cache, so frequency is =1.0=).
+- Applying Amdahl's Law to instruction count share instead of execution time share.
+- Forgetting that =lw= followed immediately by a consumer still costs 1 stall cycle even with full forwarding.
+- Mixing up =addi= (sign-extends 16-bit immediate) and =andi=/=ori= (zero-extends 16-bit immediate).
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 Lecture 8 (Memory Architecture, Weeks 12-13)
+Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Sections 5.1-5.3
+HKUST ELEC2350 Lectures 1-7 and Tutorials 1-10 (Comprehensive Finals Coverage)
+HKUST ELEC2350 MIPS Reference Cheatsheet
+#+END_SRC

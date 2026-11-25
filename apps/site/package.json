@@ -1,0 +1,22 @@
+{
+  "name": "@computer-org/site",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Computer Organization site: @didact/core with the x86-64 and C kernels",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@didact/core": "workspace:*",
+    "@didact/kernel-asm64": "workspace:*",
+    "@didact/kernel-c": "workspace:*",
+    "@didact/kernel-mips": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  }
+}

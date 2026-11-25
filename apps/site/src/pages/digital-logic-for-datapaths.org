@@ -1,0 +1,482 @@
+#+TITLE: Digital Logic Foundations: Gates, Timing, and FSMs
+#+SUBTITLE: Combinational blocks, K-maps with don't-cares, edge-triggered flip-flops, timing constraints, and FSMs
+
+Lecture LX is a refresher for the single-cycle and multi-cycle MIPS
+datapaths in L6 and L7. Every datapath component you build later—the
+ALU, Register File, PC, Control Unit, and pipeline registers—is built
+from the gates, flip-flops, timing rules, and FSMs below.
+
+* Combinational vs sequential logic
+
+Digital hardware splits into two classes based on internal state:
+
+- *Combinational logic:* outputs depend only on current inputs, with no
+  memory and no clock. MIPS examples: MUXes, adders, the ALU, decoders,
+  and the Control Unit.
+- *Sequential logic:* outputs depend on current inputs and stored state,
+  updated on a clock edge. MIPS examples: the PC, Register File, and
+  pipeline registers.
+
+Synchronous CPUs alternate combinational logic with clocked state
+elements so signals settle before the next clock edge captures them.
+
+* Logic gates, De Morgan's Laws, and CMOS
+
+Basic gates implement Boolean primitives. Hardware prefers inverting
+gates (NAND, NOR) over non-inverting gates (AND, OR) for lower
+transistor count and delay.
+
+| =A= | =B= | =AND= | =OR= | =NAND= | =NOR= | =XOR= | =XNOR= |
+|-----+-----+-------+------+--------+-------+-------+--------|
+| 0 | 0 | 0 | 0 | 1 | 1 | 0 | 1 |
+| 0 | 1 | 0 | 1 | 1 | 0 | 1 | 0 |
+| 1 | 0 | 0 | 1 | 1 | 0 | 1 | 0 |
+| 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+
+** Functional completeness and De Morgan's Laws
+
+NAND alone and NOR alone are each *functionally complete*: any Boolean
+function can be built using only NAND gates or only NOR gates. Tying
+both inputs of a NAND (or NOR) together yields a NOT gate.
+
+De Morgan's Laws push an inversion through a gate and swap the operator:
+
+- =~(A * B)= equals =~A + ~B= (NAND equals OR with inverted inputs).
+- =~(A + B)= equals =~A * ~B= (NOR equals AND with inverted inputs).
+
+** CMOS pull-up and pull-down duality
+
+Static CMOS gates pair two complementary networks between =V_DD= (1)
+and =GND= (0):
+
+- *Pull-up network (PMOS):* conducts when its gate input is =0=.
+- *Pull-down network (NMOS):* conducts when its gate input is =1=.
+
+Pull-up and pull-down topologies are duals (series in one matches
+parallel in the other). A 2-input NAND needs 4 transistors (2 parallel
+PMOS, 2 series NMOS); an AND gate needs a NAND plus an inverter (6).
+
+* Boolean forms and Karnaugh maps
+
+Any truth table has two canonical forms before minimization:
+
+- *Sum of Products (SOP):* OR of every minterm where the output is =1=.
+- *Product of Sums (POS):* AND of every maxterm where the output is =0=.
+
+** 3-variable K-map and Gray-code ordering
+
+A K-map orders cells in *Gray code* (=00, 01, 11, 10=) so adjacent
+cells—including wrap-around edges—differ in one variable. Grouping
+adjacent =1=s in power-of-2 rectangles eliminates changing variables.
+
+The 3-variable majority function =D(A, B, C)= outputs =1= when at least
+two inputs are =1= (minterms =m3, m5, m6, m7=):
+
+| =A \ BC= | =00= | =01= | =11= | =10= |
+|----------+------+------+------+------|
+| =0= | 0 | 0 | 1 | 0 |
+| =1= | 0 | 1 | 1 | 1 |
+
+Three overlapping 2-cell groups cover all four =1=s:
+
+- Cells =011, 111= hold =B= and =C= at =1= -> =BC=.
+- Cells =101, 111= hold =A= and =C= at =1= -> =AC=.
+- Cells =110, 111= hold =A= and =B= at =1= -> =AB=.
+
+Minimal SOP: =D= equals =AB + AC + BC=, the Full Adder carry-out.
+
+** 4-variable K-map with don't-cares
+
+Mark impossible inputs or ignored outputs with =X= (don't-care). Absorb
+an =X= into a group when it doubles the group size; omit it otherwise.
+
+Minimize =F(A, B, C, D)= with =1=s at =m0, m2, m5, m7, m8, m10= and
+don't-cares =X= at =m13, m15=, using Gray code on both axes:
+
+| =AB \ CD= | =00= | =01= | =11= | =10= |
+|-----------+------+------+------+------|
+| =00= | 1 | 0 | 0 | 1 |
+| =01= | 0 | 1 | 1 | 0 |
+| =11= | 0 | X | X | 0 |
+| =10= | 1 | 0 | 0 | 1 |
+
+Two 4-cell groups cover every =1=:
+
+- *Four-corner wrap-around ={m0, m2, m8, m10}=:* =B= is =0= and =D= is
+  =0= while =A, C= toggle -> =~B * ~D=.
+- *Center block ={m5, m7, m13, m15}=:* absorbing both =X= cells doubles
+  ={m5, m7}= (=~A * B * D=) into a 4-cell group -> =B * D=.
+
+Minimal SOP: =F= equals =~B * ~D + B * D= (=B XNOR D=). In the MIPS
+Control Unit, =sw= and =beq= set =RegWrite= to =0=, making =RegDst= and
+=MemtoReg= both =X= and shrinking control gate count.
+
+* Core combinational datapath blocks
+
+Five combinational modules form the MIPS datapath: adders, CLA units,
+MUXes, decoders, and the 32-bit ALU.
+
+** Half Adder, Full Adder, MUXes, and Decoders
+
+- *Half Adder:* adds =A, B= without carry-in: =S= is =A XOR B=, =C= is
+  =A * B=.
+- *Full Adder:* adds =A, B, Cin=: =S= is =A XOR B XOR Cin=, =Cout= is
+  =A*B + (A XOR B)*Cin=.
+- *2:1 MUX:* selects =A= when =S= is =0= and =B= when =S= is =1=: =Y=
+  is =(~S * A) + (S * B)=. A 4:1 MUX uses =S1, S0= (ALU op select,
+  forwarding).
+- *N-to-2^N Decoder:* asserts one of =2^N= one-hot lines matching the
+  =N=-bit input (Register File write port).
+
+Full Adder truth table (=S= is odd parity, =Cout= is majority):
+
+| =A= | =B= | =Cin= | =S= | =Cout= |
+|-----+-----+-------+-----+--------|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 0 | 1 | 1 | 0 |
+| 0 | 1 | 0 | 1 | 0 |
+| 0 | 1 | 1 | 0 | 1 |
+| 1 | 0 | 0 | 1 | 0 |
+| 1 | 0 | 1 | 0 | 1 |
+| 1 | 1 | 0 | 0 | 1 |
+| 1 | 1 | 1 | 1 | 1 |
+
+** Carry-Lookahead Adder (CLA) intuition
+
+Chaining 32 Full Adders into a ripple-carry adder forces bit 31 to wait
+for carries rippling through 31 prior stages (=O(n)= delay). A
+*Carry-Lookahead Adder (CLA)* precomputes two local signals per bit =i=:
+
+- *Generate:* =G_i= is =A_i * B_i= (bit =i= creates a carry out).
+- *Propagate:* =P_i= is =A_i + B_i= (or =A_i XOR B_i=; forwards =C_i=).
+
+Expanding =C_{i+1}= (=G_i + P_i * C_i=) computes carries from =C_0= in
+two gate levels:
+
+- =C_1= is =G_0 + P_0 * C_0=
+- =C_2= is =G_1 + P_1 * G_0 + P_1 * P_0 * C_0=
+- =C_3= is =G_2 + P_2 * G_1 + P_2 * P_1 * G_0 + P_2 * P_1 * P_0 * C_0=
+
+Grouping 4-bit CLA blocks with group generate (=G_grp=) and group
+propagate (=P_grp=) avoids fan-in blowup and cuts 32-bit delay to
+=O(log n)=:
+
+| Adder topology | Carry delay | Area / fan-in | Datapath role |
+|----------------+-------------+---------------+---------------|
+| Ripple-Carry (RCA) | =O(n)= | Minimal | Compact adders |
+| Carry-Lookahead (CLA) | =O(log n)= | Hierarchical | 32-bit MIPS ALU |
+
+** From 1-bit ALU slice to 32-bit MIPS ALU
+
+A 32-bit MIPS ALU cascades 32 1-bit slices. Each slice computes =AND=,
+=OR=, and =Full Adder= in parallel, then picks one result with a 4:1
+MUX selected by 2-bit =Operation=. =B_invert= feeds =~B_i= (with
+=CarryIn_0= at =1=) for =SUB= and =SLT=.
+
+#+NAME: alu-1bit-slice
+#+BEGIN_SRC diagram
+               B_invert
+                  |
+                  v
+              +-------+               CarryIn
+  B_i --+---->|0      |                  |
+        |     | 2:1   |--> B_eff         |          Operation (2-bit)
+        +-[~]>|1 MUX  |                  |                  |
+              +-------+                  |                  v
+                                         |               +-----+
+              +-----+                    |               |     |
+  A_i --+---->| AND |--------------------|-------------->|00   |
+  B_eff |---->|     |                    |               |     |
+        |     +-----+                    |               |     |
+        |     +-----+                    |               |     |
+        +---->| OR  |--------------------|-------------->|01   |
+  B_eff |---->|     |                    |               | 4:1 |-> Result_i
+        |     +-----+                    v               | MUX |
+        |                       +--------------+         |     |
+        +---------------------->| A    Cin     |         |     |
+  B_eff ----------------------->| B Full Adder |-------->|10   |
+                                |     Cout     |         |     |
+                                +--------------+         |     |
+                                       |        Less --->|11   |
+                                       v                 +-----+
+                                   CarryOut
+#+END_SRC
+
+Three additions complete the 32-bit MIPS ALU:
+
+- *NOR:* adding =A_invert= before AND gives =~A * ~B = ~(A + B)= by De
+  Morgan's Law (control =1100=).
+- *SLT:* slice 31 routes the signed subtraction sign bit (=Set=) to
+  slice 0 =Less=, while slices 1..31 tie =Less= to =0=.
+- *Zero flag:* a 32-input NOR across =Result_31 .. Result_0= asserts
+  =Zero= at =1= iff every result bit is =0= (used by =beq=).
+
+| Control | =A_inv= | =B_inv= | =Op[1:0]= | Op | MIPS instructions |
+|---------+---------+---------+-----------+----+-------------------|
+| =0000= | 0 | 0 | =00= | =AND= | =and=, =andi= |
+| =0001= | 0 | 0 | =01= | =OR= | =or=, =ori= |
+| =0010= | 0 | 0 | =10= | =ADD= | =add=, =lw=, =sw= |
+| =0110= | 0 | 1 | =10= | =SUB= | =sub=, =beq= |
+| =0111= | 0 | 1 | =11= | =SLT= | =slt= |
+| =1100= | 1 | 1 | =00= | =NOR= | =nor= |
+
+This C block simulates all six 4-bit MIPS ALU codes on two operand
+pairs, printing hex result, signed decimal value, and =Zero=.
+
+#+NAME: alu-sim
+#+BEGIN_SRC c
+#include <stdint.h>
+#include <stdio.h>
+
+typedef struct {
+    uint32_t result;
+    int zero;
+} AluOut;
+
+static AluOut mips_alu(uint32_t a, uint32_t b, uint8_t ctrl) {
+    uint32_t res = 0;
+    switch (ctrl) {
+        case 0x0: res = a & b; break;
+        case 0x1: res = a | b; break;
+        case 0x2: res = a + b; break;
+        case 0x6: res = a - b; break;
+        case 0x7: res = ((int32_t)a < (int32_t)b) ? 1u : 0u; break;
+        case 0xC: res = ~(a | b); break;
+        default:  res = 0; break;
+    }
+    AluOut out = { res, res == 0u ? 1 : 0 };
+    return out;
+}
+
+static void run_case(uint32_t a, uint32_t b) {
+    const uint8_t ops[] = { 0x0, 0x1, 0x2, 0x6, 0x7, 0xC };
+    const char *names[] = { "AND", "OR ", "ADD", "SUB", "SLT", "NOR" };
+    printf("A=%u, B=%u\n", a, b);
+    for (int i = 0; i < 6; i++) {
+        AluOut out = mips_alu(a, b, ops[i]);
+        printf("  ctrl=0x%X (%s) -> hex=0x%08x  dec=%d  Zero=%d\n",
+               ops[i], names[i], out.result, (int32_t)out.result, out.zero);
+    }
+}
+
+int main(void) {
+    run_case(12u, 12u);
+    run_case(5u, 12u);
+    return 0;
+}
+#+END_SRC
+
+#+RESULTS:
+: A=12, B=12
+:   ctrl=0x0 (AND) -> hex=0x0000000c  dec=12  Zero=0
+:   ctrl=0x1 (OR ) -> hex=0x0000000c  dec=12  Zero=0
+:   ctrl=0x2 (ADD) -> hex=0x00000018  dec=24  Zero=0
+:   ctrl=0x6 (SUB) -> hex=0x00000000  dec=0  Zero=1
+:   ctrl=0x7 (SLT) -> hex=0x00000000  dec=0  Zero=1
+:   ctrl=0xC (NOR) -> hex=0xfffffff3  dec=-13  Zero=0
+: A=5, B=12
+:   ctrl=0x0 (AND) -> hex=0x00000004  dec=4  Zero=0
+:   ctrl=0x1 (OR ) -> hex=0x0000000d  dec=13  Zero=0
+:   ctrl=0x2 (ADD) -> hex=0x00000011  dec=17  Zero=0
+:   ctrl=0x6 (SUB) -> hex=0xfffffff9  dec=-7  Zero=0
+:   ctrl=0x7 (SLT) -> hex=0x00000001  dec=1  Zero=0
+:   ctrl=0xC (NOR) -> hex=0xfffffff2  dec=-14  Zero=0
+
+* Sequential storage: latches, flip-flops, and the Register File
+
+State elements use cross-coupled feedback to retain bits. Stepping from
+an S-R latch to an edge-triggered D flip-flop removes illegal states
+and feedback races.
+
+| Element | Trigger | Behavior | MIPS role |
+|---------+---------+----------+-----------|
+| NOR S-R latch | Unclocked | =S= sets, =R= resets, =S,R=1= forbidden | Bistable cell |
+| Gated D latch | Level (=WE=) | Transparent while =WE= high | FF half |
+| Master-Slave D FF | Clock edge | Samples =D= on clock edge | PC, RegFile, regs |
+
+** NOR S-R latch and Gated D latch
+
+| =S= | =R= | =Q_next= | =~Q_next= | State |
+|-----+-----+----------+-----------+-----------|
+| 0 | 0 | =Q= | =~Q= | Hold |
+| 0 | 1 | 0 | 1 | Reset |
+| 1 | 0 | 1 | 0 | Set |
+| 1 | 1 | 0 | 0 | Forbidden |
+
+Asserting both =S= and =R= high forces =Q= and =~Q= to =0= and creates
+a race upon release. A *Gated D latch* drives =S= with =D * WE= and =R=
+with =~D * WE=, blocking the forbidden state. Because it is
+*level-sensitive*, glitches on =D= while =WE= is =1= pass straight to
+=Q=.
+
+** Master-Slave D Flip-Flop
+
+Cascading two gated D latches with opposite clock polarities creates an
+*edge-triggered* D flip-flop:
+
+#+NAME: master-slave-dff
+#+BEGIN_SRC diagram
+           +------------+       +------------+
+  D ------>| D   Master |       | D    Slave |------> Q
+           |    D Latch |--Qm-->|    D Latch |
+      +--->| WE         |       | WE         |------> ~Q
+      |    +------------+       +------------+
+      |                            ^
+  C --+------------[NOT]-----------+
+#+END_SRC
+
+While =C= is =1=, the Master tracks =D= while the Slave holds the prior
+=Q=. On the falling edge (=C: 1 -> 0=), the Master closes and the Slave
+updates =Q= once per cycle. Single-cycle MIPS relies on this so
+=add $t0, $t0, $t1= reads =$t0= and writes =$t0= cleanly in one cycle.
+
+** MIPS Register File internal schematic
+
+Thirty-two edge-triggered 32-bit registers (with =$0= hardwired to =0=),
+two 32:1 read MUXes, and a 5-to-32 write decoder gated by =RegWrite=
+build the MIPS Register File:
+
+#+NAME: regfile-schematic
+#+BEGIN_SRC diagram
+WriteReg (5b) -> [ 5-to-32 Decoder ]  (line 0 unused: $0 hardwired to 0)
+                        |        |
+RegWrite -------------+-AND .. +-AND
+                      |        |
+                     WE1      WE31
+                      v        v
+              +---+ +---+    +----+
+              | $0| | $1| .. | $31| <--- WriteData (32-bit) + Clk
+              | =0| |reg|    | reg|
+              +---+ +---+    +----+
+                |     |        |
+                +-----+--------+---------+
+                |                        |
+                v                        v
+           +---------+              +---------+
+ReadReg1 ->| 32:1    |              | 32:1    |<- ReadReg2 (5b, rt)
+(5b, rs)   |  MUX 1  |              |  MUX 2  |
+           +---------+              +---------+
+                |                        |
+                v                        v
+            ReadData1                ReadData2
+            (32-bit)                 (32-bit)
+#+END_SRC
+
+* Synchronous timing discipline and clock skew
+
+Six parameters govern every register-to-register path:
+
+- =t_cq=: clock-to-Q delay after a clock edge until =Q= updates.
+- =t_pd=: *maximum* propagation delay through combinational logic.
+- =t_cd=: *minimum* contamination delay before logic output starts moving.
+- =t_setup=: window *before* the next clock edge where =D= stays stable.
+- =t_hold=: window *after* the clock edge where =D= stays stable.
+- =t_skew=: worst-case clock arrival difference between flip-flops.
+
+** Setup and hold inequalities (with clock skew)
+
+| Check | Inequality | Fix for violation |
+|-------+------------+-------------------|
+| Setup | =T_clk >= t_cq + t_pd_max + t_setup + t_skew= | Slow clock or pipeline |
+| Hold | =t_cq + t_cd_min >= t_hold + t_skew= | Add fast-path buffers |
+
+Because =T_clk= never enters the hold check, slowing the clock fixes
+setup violations but *never* fixes hold violations.
+
+** Worked timing checks (zero skew vs 20 ps skew)
+
+Suppose =t_cq= is =30 ps=, =t_pd_max= is =200 ps=, =t_cd_min= is
+=25 ps=, =t_setup= is =20 ps=, and =t_hold= is =40 ps=:
+
+- *Zero skew (=t_skew= at =0 ps=):* =T_clk_min= is =30 + 200 + 20=,
+  giving =250 ps= and =f_max= at =4.00 GHz=. Hold check: =30 + 25= is
+  =55 ps >= 40 ps= (passes with =15 ps= margin).
+- *With =t_skew= at =20 ps=:* =T_clk_min= rises to =270 ps=, dropping
+  =f_max= to =3.70 GHz=. Hold check: =30 + 25 = 55 ps < 40 + 20 = 60 ps=
+  (*fails* hold by =5 ps=). Add at least =5 ps= of buffer delay on the
+  fast path or cut clock skew.
+
+* Finite State Machines (FSMs)
+
+An FSM pairs a *State Register* (D flip-flops) with combinational
+*Next-State Logic* and *Output Logic*.
+
+#+NAME: fsm-architecture
+#+BEGIN_SRC diagram
+            +-----------------------------------------------+
+            |               (Mealy path only)               |
+            |                                               v
+            |      +------------+   +----------+      +----------+
+  Inputs ---+----->| Next-State |-->|  State   |----->|  Output  |-> Outputs
+               +-->|   Logic    |   | Register |      |  Logic   |
+               |   +------------+   +----------+      +----------+
+               |                      ^      |
+               |              Clk ----+      |
+               +-----------------------------+
+                         CurrentState
+#+END_SRC
+
+| Type | Output function | Timing | Trade-off |
+|------+-----------------+--------+-----------|
+| *Moore* | =f(CurrentState)= | After clock edge | Glitch-free; more states |
+| *Mealy* | =f(CurrentState, Inputs)= | Same cycle | Fewer states; glitches |
+
+Multi-cycle MIPS control (L7) is a *Moore FSM* asserting a fixed
+control vector per state:
+
+| Stage | Key Moore control signals |
+|-------+---------------------------|
+| IF | =MemRead=, =IRWrite=, =PCWrite=, =ALUSrcA=0=, =ALUSrcB=01= |
+| ID | =ALUSrcA=0=, =ALUSrcB=11= (branch target) |
+| EX | =ALUSrcA=1=, =ALUOp= by opcode |
+| MEM | =MemRead= (=lw=) or =MemWrite= (=sw=), =IorD=1= |
+| WB | =RegWrite=, =MemtoReg= and =RegDst= by opcode |
+
+* Drill
+
+Solve each problem under timed conditions before checking the answer.
+
+- *Q1 (De Morgan's Law):* Simplify =~(A + B * ~C)=. Answer:
+  =~A * ~(B * ~C)= reduces to =~A * (~B + C)=.
+- *Q2 (4-var K-map with don't-cares):* Minimize =F(A, B, C, D)= with
+  =1=s at =m0, m2, m8, m10= and =X= at =m4, m6, m12, m14=. Answer: all
+  eight even minterms form one 8-cell group where =D= is =0=, so =F=
+  equals =~D=.
+- *Q3 (CLA carries):* Given =A_1 A_0= as =11=, =B_1 B_0= as =01=, and
+  =C_0= as =0=, find =C_1, C_2=. Answer: =G_0=1, P_0=1, G_1=0, P_1=1=;
+  =C_1= gives =1 + 1*0= (=1=) and =C_2= gives =0 + 1*1 + 1*1*0= (=1=).
+- *Q4 (Timing with skew):* Given =t_cq= =40 ps=, =t_pd_max= =310 ps=,
+  =t_cd_min= =25 ps=, =t_setup= =50 ps=, =t_hold= =60 ps=, =t_skew=
+  =10 ps=, find =f_max= and check hold. Answer: =T_clk_min= is =410 ps=
+  (=f_max= is =2.44 GHz=); hold =40 + 25 = 65 ps < 70 ps= (*fails* by
+  =5 ps=).
+- *Q5 (MIPS ALU and branches):* Which 4-bit ALU control runs =beq=, and
+  what output drives the branch. Answer: =0110= (=SUB=); the =Zero=
+  flag (=1= when =A - B= is =0=).
+- *Q6 (Moore vs Mealy):* Why does Moore lag Mealy by one cycle on input
+  changes. Answer: Moore outputs depend only on the State Register, so
+  inputs must latch into the next state on a clock edge first.
+
+* Common traps
+
+- *Skipping Gray code on K-maps:* ordering =00, 01, 10, 11= breaks
+  single-bit adjacency. Always use =00, 01, 11, 10=.
+- *Slowing the clock for hold violations:* hold checks exclude =T_clk=.
+  Only adding fast-path delay or cutting clock skew fixes hold failure.
+- *Confusing latches with flip-flops:* gated D latches are transparent
+  while =WE= is high, causing self-overwrite races in a single-cycle
+  Register File.
+- *Swapping =t_pd= and =t_cd=:* use *max* =t_pd= for setup and *min*
+  =t_cd= for hold.
+- *Writing to =$0=:* decoder line 0 is disconnected and =$0= is
+  hardwired to =0=, so writes to =$0= do nothing.
+- *Forcing =X= cells to =0=:* ignoring don't-cares bloats Control Unit
+  gates and lengthens the critical path.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Computer Organization and Design, Fall 2026)
+- Lecture LX: Digital Logic Review (Combinational, K-Maps, Sequential, Timing, FSMs)
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), App. A / Ch. 4
+#+END_SRC

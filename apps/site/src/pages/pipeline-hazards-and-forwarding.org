@@ -1,0 +1,486 @@
+#+TITLE: Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs
+#+SUBTITLE: Structural, data, and control hazards, forwarding equations, load-use interlocks, branch penalties, and Lab 4
+
+* Structural hazards and hardware fixes
+
+A 5-stage MIPS pipeline (=IF=, =ID=, =EX=, =MEM=, =WB=)
+overlaps up to five instructions for ideal ~CPI = 1~. A
+*structural hazard* occurs when two instructions in different
+stages need the same physical hardware unit during the same
+clock cycle.
+
+Two structural collisions arise in a naive 5-stage datapath:
+
+- *Unified memory collision (Cycle 4)*: Instruction 1 reaches
+  =MEM= (data access) in the same cycle Instruction 4 enters
+  =IF= (opcode fetch). MIPS resolves this by splitting memory
+  into separate Instruction Memory (=IM=) and Data Memory
+  (=DM=) ports (split L1 I-cache and L1 D-cache).
+- *Register File collision (Cycle 5)*: Instruction 1 writes
+  its result in =WB= during the same cycle Instruction 4 reads
+  source registers in =ID=. MIPS resolves this via
+  *half-cycle register file access*: writes finish in the
+  *first half* of the clock cycle, and reads run in the
+  *second half*.
+
+Half-cycle register access is a Register File design rule, not
+a forwarding path from the Forwarding Unit. It removes the
+3-cycle-gap RAW hazard automatically because a producer in
+=WB= updates the register before a consumer in =ID= reads it
+in the same cycle.
+
+* Data hazards and exact forwarding equations
+
+A *Read-After-Write (RAW)* hazard occurs when an instruction
+reads a register before an older instruction writes its new
+value back to the Register File. In an in-order 5-stage MIPS
+pipeline, WAR and WAW hazards cannot occur because every
+instruction reads in =ID= and writes in =WB=.
+
+Rather than stalling until =WB=, the *Forwarding Unit* routes
+ALU results directly from pipeline registers =EX/MEM= and
+=MEM/WB= back to the ALU input muxes (=ForwardA= for =rs=,
+=ForwardB= for =rt=).
+
+#+NAME: forwarding-bypass-diagram
+#+BEGIN_SRC diagram
+                    +------------------------------------------+
+                    |              EX/MEM (10)                 |
+                    v                                          |
+  ID/EX.Rs --(00)->+-----+                                     |
+  MEM/WB  --(01)-> | Mux |--> ALU SrcA --+                     |
+  EX/MEM  --(10)-> |  A  |               |   +-----+   +-----+ | +-----+
+                   +-----+               +-->| ALU |-->|EX/  |-+>|MEM/ |
+  ID/EX.Rt --(00)->+-----+               +-->|     |   |MEM  |   |WB   |
+  MEM/WB  --(01)-> | Mux |--> ALU SrcB --+   +-----+   +-----+   +--+--+
+  EX/MEM  --(10)-> |  B  |                                          |
+                   +-----+                                          |
+                    ^                                               |
+                    +------------------ MEM/WB (01) ----------------+
+#+END_SRC
+
+** Exact Forwarding Unit equations
+
+The Forwarding Unit compares destination register numbers in
+=EX/MEM= and =MEM/WB= against =ID/EX.RegisterRs= and
+=ID/EX.RegisterRt=:
+
+| Signal | Value | Source selected | Condition |
+|--------+-------+-----------------+-----------|
+| =ForwardA= | =00= | =ID/EX= (RF read) | No active RAW hazard on =rs= |
+| =ForwardA= | =10= | =EX/MEM.ALUOut= | =EX= hazard (1 inst apart) |
+| =ForwardA= | =01= | =MEM/WB= mux out | =MEM= hazard (2 inst apart) |
+| =ForwardB= | =00= | =ID/EX= (RF read) | No active RAW hazard on =rt= |
+| =ForwardB= | =10= | =EX/MEM.ALUOut= | =EX= hazard (1 inst apart) |
+| =ForwardB= | =01= | =MEM/WB= mux out | =MEM= hazard (2 inst apart) |
+
+#+NAME: forwarding-equations
+#+BEGIN_SRC text
+/* EX hazard (higher priority: most recent writer) */
+if (EX_MEM.RegWrite && EX_MEM.RegisterRd != 0
+    && EX_MEM.RegisterRd == ID_EX.RegisterRs)
+    ForwardA = 10;
+
+if (EX_MEM.RegWrite && EX_MEM.RegisterRd != 0
+    && EX_MEM.RegisterRd == ID_EX.RegisterRt)
+    ForwardB = 10;
+
+/* MEM hazard (lower priority: only if EX/MEM does not match) */
+if (MEM_WB.RegWrite && MEM_WB.RegisterRd != 0
+    && !(EX_MEM.RegWrite && EX_MEM.RegisterRd != 0
+         && EX_MEM.RegisterRd == ID_EX.RegisterRs)
+    && MEM_WB.RegisterRd == ID_EX.RegisterRs)
+    ForwardA = 01;
+
+if (MEM_WB.RegWrite && MEM_WB.RegisterRd != 0
+    && !(EX_MEM.RegWrite && EX_MEM.RegisterRd != 0
+         && EX_MEM.RegisterRd == ID_EX.RegisterRt)
+    && MEM_WB.RegisterRd == ID_EX.RegisterRt)
+    ForwardB = 01;
+#+END_SRC
+
+Three guards in these equations are non-negotiable on exams:
+
+- ~RegWrite == 1~: =sw= and =beq= do not write a register, yet
+  their =rd= bit positions hold address offset bits that could
+  falsely match a later register number.
+- ~RegisterRd != 0~: =$zero= is hardwired to =0=. Writing to
+  =$zero= (such as =addi $zero, $t0, 5=) must never forward a
+  non-zero ALU result to a consumer reading =$zero=.
+- *Double-data-hazard priority*: in =add $1, $1, $2=,
+  =add $1, $1, $3=, =add $1, $1, $4=, when the third =add=
+  enters =EX=, *both* =EX/MEM= and =MEM/WB= write =$1=. The
+  =!(...)= clause forces =EX/MEM= (=10=) to win so the
+  consumer receives the *most recent* value.
+
+* Load-use hazard and the Hazard Detection Unit
+
+Forwarding alone cannot solve a *load-use hazard*, where =lw=
+is immediately followed by an instruction reading the loaded
+register. =lw= produces its data at the end of =MEM= (Cycle
+4), but the dependent instruction needs it at the start of
+=EX= (also Cycle 4).
+
+The *Hazard Detection Unit (HDU)* sits in =ID= and detects a
+load-use hazard one cycle early:
+
+#+NAME: hdu-equation
+#+BEGIN_SRC text
+if (ID_EX.MemRead && ID_EX.RegisterRt != 0
+    && (ID_EX.RegisterRt == IF_ID.RegisterRs
+        || ID_EX.RegisterRt == IF_ID.RegisterRt)) {
+    PCWrite    = 0;  /* freeze PC: re-fetch instruction in IF    */
+    IF_IDWrite = 0;  /* freeze IF/ID: keep consumer in ID        */
+    ID_EX_Ctrl = 0;  /* zero control bits: inject 1-cycle bubble */
+}
+#+END_SRC
+
+When the HDU fires, three actions happen together:
+
+- ~PCWrite = 0~ freezes =PC=, re-fetching the instruction in
+  =IF=.
+- ~IF/IDWrite = 0~ holds the consumer in =ID= for one extra
+  cycle.
+- Zeroing =ID/EX= control signals (=RegWrite=, =MemWrite=,
+  =MemRead=, =Branch=) turns the slot entering =EX= into a
+  =nop= bubble.
+
+#+NAME: load-use-bubble-diagram
+#+BEGIN_SRC diagram
+  Cycle:   C1     C2     C3     C4     C5     C6     C7
+  lw   : [ IF ] [ ID ] [ EX ] [MEM ] [ WB ]
+                                 |
+                                 +--- MEM/WB -> EX (01) ---+
+                                                           v
+  sub  :        [ IF ] [ ID ] [ *  ] [ EX ] [MEM ] [ WB ]
+  next :               [ IF ] [ IF ] [ ID ] [ EX ] [MEM ]
+                              (held)
+#+END_SRC
+
+Next cycle, =lw= enters =MEM/WB= while the consumer enters
+=EX=, so =MEM/WB -> EX= (=01=) forwards the loaded word with
+no second stall.
+
+* HW2 Q2 complete walkthrough
+
+HW2 Q2 analyzes a 6-instruction sequence with three RAW
+dependencies:
+
+- =I1=: =lw  $t0, 40($s0)=
+- =I2=: =sub $t1, $t0, $s1= (RAW on =$t0= from =I1=:
+  *load-use*)
+- =I3=: =add $t0, $s2, $s3= (overwrites =$t0=; WAW/WAR are not
+  hazards)
+- =I4=: =add $t2, $s4, $t0= (RAW on =$t0= from =I3=:
+  =EX/MEM -> EX=)
+- =I5=: =sub $t3, $s5, $s6= (independent)
+- =I6=: =sw  $s7, 80($t3)= (RAW on base =$t3= from =I5=:
+  =EX/MEM -> EX=)
+
+** Parts (a) and (b): full forwarding with load-use interlock
+
+Only =I1 -> I2= stalls (1 bubble in Cycle 4); =I3 -> I4= and
+=I5 -> I6= forward directly from =EX/MEM= to =EX= with 0
+stalls:
+
+| Inst | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 |
+|------+----+----+----+----+----+----+----+----+----+-----+-----|
+| I1 lw $t0 | IF | ID | EX | MEM | WB | | | | | | |
+| I2 sub $t1 | | IF | ID | * | EX | MEM | WB | | | | |
+| I3 add $t0 | | | IF | IF | ID | EX | MEM | WB | | | |
+| I4 add $t2 | | | | | IF | ID | EX | MEM | WB | | |
+| I5 sub $t3 | | | | | | IF | ID | EX | MEM | WB | |
+| I6 sw $s7 | | | | | | | IF | ID | EX | MEM | WB |
+
+All 6 instructions finish in *11 cycles*
+(~5 + (6 - 1) + 1 = 11~), giving ~CPI = 11 / 6 = 1.83~. In
+Cycle 5, =I2= reads =$t0= via =MEM/WB -> EX=
+(~ForwardA = 01~); in Cycles 7 and 9, =I4= and =I6= read =$t0=
+and =$t3= via =EX/MEM -> EX= (=10=).
+
+** Eliminating the load-use stall by code scheduling
+
+A compiler can fill the 1-cycle load-use slot after =I1= by
+moving an independent instruction between =I1= and =I2=.
+Moving =I3= (=add $t0, $s2, $s3=) ahead of =I2= is *illegal*
+because it overwrites =$t0= before =I2= reads it. Moving =I5=
+(=sub $t3, $s5, $s6=) between =I1= and =I2= is *legal* because
+=$t3=, =$s5=, and =$s6= do not touch =$t0= or =$t1=. With =I5=
+in the delay slot, the 6 instructions finish in *10 cycles*
+(~CPI = 1.67~) with 0 stalls.
+
+** Part (c): NOP-only pipeline without forwarding
+
+Without forwarding (with half-cycle RF write-then-read), every
+RAW pair needs *2 =nop= instructions* so the producer reaches
+=WB= in the same cycle the consumer reaches =ID=:
+
+#+NAME: hw2-q2-nop-schedule
+#+BEGIN_SRC text
+I1: lw  $t0, 40($s0)    # WB in C5
+    nop                 # C2..C6
+    nop                 # C3..C7
+I2: sub $t1, $t0, $s1   # ID in C5 (reads $t0 via half-cycle RF)
+I3: add $t0, $s2, $s3   # WB in C9
+    nop                 # C6..C10
+    nop                 # C7..C11
+I4: add $t2, $s4, $t0   # ID in C9
+I5: sub $t3, $s5, $s6   # WB in C13
+    nop                 # C10..C14
+    nop                 # C11..C15
+I6: sw  $s7, 80($t3)    # ID in C13, WB in C16
+#+END_SRC
+
+The expanded code fetches ~6 + 6 = 12~ instructions and
+finishes in ~5 + 12 - 1 = 16~ cycles. Effective
+~CPI = 16 / 6 = 2.67~ (over useful instructions), so
+forwarding yields a ~16 / 11 = 1.45x~ speedup.
+
+** Runnable example: HW2 Q2 sequence
+
+This block runs the exact 6-instruction HW2 Q2 sequence on
+initialized =.data= arrays and prints =$t1=, =$t0=, =$t2=, the
+byte offset of =$t3=, and the word written by
+=sw $s7, 80($t3)=.
+
+#+NAME: hw2-q2-sequence
+#+BEGIN_SRC mips
+.data
+src: .word 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52
+dst: .word 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+
+.text
+.globl main
+main:
+    la   $s0, src           # src[10] at 40($s0) holds 52
+    addi $s1, $zero, 10     # $s1 = 10
+    addi $s2, $zero, 40     # $s2 = 40
+    addi $s3, $zero, 25     # $s3 = 25
+    addi $s4, $zero, -15    # $s4 = -15
+    la   $t4, dst           # base of dst
+    addi $s5, $t4, 12       # $s5 = &dst + 12
+    addi $s6, $zero, 8      # $s6 = 8
+    addi $s7, $zero, 999    # $s7 = 999
+
+    # Exact HW2 Q2 6-instruction sequence:
+    lw   $t0, 40($s0)       # $t0 = 52
+    sub  $t1, $t0, $s1      # $t1 = 52 - 10 = 42  (load-use RAW)
+    add  $t0, $s2, $s3      # $t0 = 40 + 25 = 65
+    add  $t2, $s4, $t0      # $t2 = -15 + 65 = 50 (EX/MEM -> EX)
+    sub  $t3, $s5, $s6      # $t3 = &dst + 4
+    sw   $s7, 80($t3)       # dst[21] (offset 84) = 999 (EX/MEM -> EX)
+
+    add  $a0, $t1, $zero    # print 42
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    add  $a0, $t0, $zero    # print 65
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    add  $a0, $t2, $zero    # print 50
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    sub  $a0, $t3, $t4      # print byte offset 4
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    lw   $a0, 80($t3)       # print stored value 999
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 42 65 50 4 999
+
+* HW2 Q5 hardest cases: pointer-chasing load and store forwarding
+
+Two subtle load-dependent patterns appear repeatedly on HW2 Q5
+and finals:
+
+** Load-use on a base address register
+
+Consider pointer chasing: =lw $t1, 0($s3)= followed
+immediately by =lw $t2, 16($t1)=. The second =lw= needs =$t1=
+as its base address (=rs=) in =EX= to compute =16 + $t1=.
+
+- *With forwarding*: HDU detects ~ID/EX.MemRead == 1~ and
+  ~ID/EX.RegisterRt == IF/ID.RegisterRs~ (=$t1=), inserting
+  *1 stall*; then =MEM/WB -> EX= (~ForwardA = 01~) delivers
+  =$t1=.
+- *Without forwarding*: the second =lw= waits *2 stall cycles*
+  until the first =lw= reaches =WB= (half-cycle RF).
+
+** Store data forwarding versus store base forwarding
+
+Compare =lw $t0, 0($s0)= followed by =sw $t0, 4($s1)=. Here
+=$t0= is the *store data* (=rt=), not the base address
+(~rs = $s1~). =sw= computes =4 + $s1= in =EX= and needs =$t0=
+only at the start of =MEM=.
+
+| Pair | Role of loaded reg | Standard L7 (EX fwd) | With MEM->MEM fwd |
+|------+--------------------+----------------------+-------------------|
+| =lw $t1,0($s3)= / =lw $t2,16($t1)= | Base (=rs=) | 1 stall (7 cyc) | 1 stall (7 cyc) |
+| =lw $t0,0($s0)= / =sw $s1,4($t0)= | Base (=rs=) | 1 stall (7 cyc) | 1 stall (7 cyc) |
+| =lw $t0,0($s0)= / =sw $t0,4($s1)= | Data (=rt=) | 1 stall (7 cyc) | 0 stalls (6 cyc) |
+
+On the standard L7 datapath, HDU checks
+~ID/EX.RegisterRt == IF/ID.RegisterRt~ without special-casing
+=sw= data, so it inserts *1 stall* and forwards via
+=MEM/WB -> EX= (=01=). Adding a dedicated =MEM/WB -> MEM= mux
+eliminates that stall for store data, but a base-register
+dependency still requires *1 stall*.
+
+* Control hazards, branch-in-ID hazards, and exceptions
+
+A *control hazard* occurs because =IF= fetches =PC + 4= before
+the pipeline knows whether a branch is taken and what its
+target is.
+
+** Baseline L7 branch penalty versus early branch in ID
+
+- *Baseline L7 datapath* (predict-not-taken, branch resolved
+  in =EX=, =PC= updated in =MEM=): a taken branch flushes
+  *3 instructions* (=IF=, =ID=, =EX= -> *3-cycle penalty*).
+- *Early branch in =ID=* (dedicated target adder and XOR/zero
+  comparator in =ID=): a taken branch flushes *1 instruction*
+  (=IF/ID= -> *1-cycle penalty*).
+
+Moving branch resolution into =ID= introduces
+*branch-in-ID data hazards*, because =beq= now needs its
+operands one stage earlier:
+
+| Preceding sequence | Stalls (branch in ID) | Bypass used |
+|--------------------+-----------------------+-------------|
+| =add $t0, ...= then =beq $t0, ...= | 1 stall | =EX/MEM -> ID= |
+| =lw  $t0, ...= then =beq $t0, ...= | 2 stalls | =MEM/WB -> ID= |
+| =lw  $t0, ...=, indep, =beq $t0, ...= | 1 stall | =MEM/WB -> ID= |
+
+** Dynamic branch prediction and effective CPI
+
+Static predict-not-taken fails on every backward loop branch
+except the exit. Dynamic *Branch History Tables (BHT)* track
+outcomes:
+
+- *1-bit BHT*: flips on every misprediction; on a nested loop,
+  it mispredicts *twice* per invocation (exit and re-entry).
+- *2-bit saturating BHT*: needs two consecutive mispredictions
+  to flip direction, cutting loop mispredictions to *once* per
+  loop (exit).
+
+#+NAME: bht-2bit-diagram
+#+BEGIN_SRC diagram
+       NT                   NT                   NT
+  +--------+           +--------+           +--------+           +--------+
+  | 00 SNT |<----------| 01 WNT |<----------| 10 WT  |<----------| 11 ST  |
+  | (pred  |---------->| (pred  |---------->| (pred  |---------->| (pred  |
+  |  NT)   |     T     |  NT)   |     T     |   T)   |     T     |   T)   |
+  +--------+           +--------+           +--------+           +--------+
+    ^  |                                                           ^  |
+    +--+ NT                                                        +--+ T
+#+END_SRC
+
+Combine load-use and branch penalties in the effective CPI
+formula:
+
+#+NAME: effective-cpi-formula
+#+BEGIN_SRC text
+CPI_eff = 1 + (load_use_freq * 1) + (branch_freq * mispredict_rate * branch_penalty)
+#+END_SRC
+
+For 5% load-use stalls and 20% branches with 15% misprediction
+and a 1-cycle penalty,
+~CPI_eff = 1 + 0.05 + (0.20 * 0.15 * 1) = 1.08~.
+
+** Precise exceptions in a pipeline
+
+To keep *precise exceptions* (overflow in =EX=, bad opcode in
+=ID=), hardware saves the faulting PC in =EPC=, records the
+cause in =Cause=, flushes the faulting instruction and all
+younger stages, lets older instructions in =MEM=/=WB= finish,
+and jumps to =0x80000180=.
+
+* DrMIPS Lab 4 pipeline variants
+
+Lab 4 runs the same hazard-heavy program across three DrMIPS
+CPUs:
+
+| DrMIPS configuration file | Hardware | Behavior on RAW hazards |
+|---------------------------+----------+-------------------------|
+| =pipeline-no-hazard-detection.cpu= | No HDU, no fwd | Silent bug (~$a0 = 0~ vs =16=); needs 3 =nop=s |
+| =pipeline-hazard-detection-no-forwarding.cpu= | HDU only | Correct; 2 stall cycles per RAW |
+| =pipeline.cpu= | Full fwd + HDU | Correct; 0 ALU-ALU stalls, 1 load-use |
+
+* Drill
+
+- In =add $1, $2, $3= then =sub $4, $1, $5=, what are
+  =ForwardA= and =ForwardB= when =sub= is in =EX=? *Answer:*
+  ~ForwardA = 10~ (=EX/MEM -> EX=), ~ForwardB = 00~ (=ID/EX=).
+- In =add $1, $1, $2=, =add $1, $1, $3=, =add $1, $1, $4=,
+  which stage forwards =$1= to the third =add=? *Answer:*
+  =EX/MEM= (=10=), because the =!(...)= guard blocks stale
+  =MEM/WB= (=01=).
+- How many stalls for =lw $t0, 0($s0)= then =beq $t0, $s1, L=
+  with branch-in-ID and full forwarding? *Answer:* 2 stalls
+  (=MEM/WB -> ID=).
+- With 25% =lw= (40% load-use) and 15% branches (20%
+  mispredict, 2-cycle penalty), find =CPI_eff=. *Answer:*
+  ~load_use = 0.10~, so
+  ~CPI_eff = 1 + 0.10 + (0.15 * 0.20 * 2) = 1.16~.
+- On a 5-iteration inner loop executed 100 times, compare
+  mispredictions of a 1-bit BHT versus a 2-bit BHT (steady
+  state). *Answer:* 1-bit mispredicts 2 per loop (200 total,
+  60% accuracy); 2-bit mispredicts 1 per loop on exit (100
+  total, 80% accuracy).
+- Why is moving =I3= (=add $t0, $s2, $s3=) into the load-use
+  slot of HW2 Q2 illegal, while moving =I5=
+  (=sub $t3, $s5, $s6=) is legal? *Answer:* =I3= overwrites
+  =$t0= before =I2= reads it (violating WAR), whereas =I5= has
+  no register overlap with =I1= or =I2=.
+- Without half-cycle RF or forwarding, how many =nop=s
+  separate =add $t0, $s1, $s2= and =sub $t1, $t0, $s3=?
+  *Answer:* 3 =nop=s (matching
+  =pipeline-no-hazard-detection.cpu=).
+
+* Common traps
+
+- Calling half-cycle RF write-then-read "forwarding": it is a
+  structural-hazard fix inside the Register File, not an =EX=
+  bypass.
+- Omitting ~RegisterRd != 0~ or ~RegWrite == 1~ from
+  Forwarding Unit equations, corrupting =$zero= or falsely
+  matching =sw=/=beq= bits.
+- Forgetting double-data-hazard priority in the =MEM/WB=
+  equation, forwarding a stale register value instead of
+  =EX/MEM=.
+- Assuming =lw-sw= never stalls on the textbook L7 datapath,
+  or forgetting that =sw= base-register RAW always stalls 1
+  cycle.
+- Ignoring branch-in-ID data hazards (1 stall for ALU, 2 for
+  =lw=).
+- Confusing baseline L7's 3-cycle branch flush with
+  branch-in-ID's 1-cycle flush.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026) -- Lecture 7: Pipelining (Part 3: Hazards, Forwarding, Stalls, Control Hazards, and Exceptions)
+HKUST ELEC2350 (Fall 2026) -- Tutorial 9: Pipeline Hazards, Forwarding Unit, and Hazard Detection Unit
+HKUST ELEC2350 (Fall 2026) -- Lab 4: DrMIPS Pipeline Configurations and Hazard Experiments
+HKUST ELEC2350 (Fall 2026) -- Homework 2, Questions 2 and 5
+#+END_SRC

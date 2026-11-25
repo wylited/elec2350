@@ -1,0 +1,645 @@
+#+TITLE: Branches, Loops, and Translating C to MIPS
+#+SUBTITLE: Conditional branches, slt comparisons, loop templates, register discipline, and state-table tracing
+
+* Why MIPS branches without condition flags
+
+Architectures like x86 split comparison and branching into two stateful
+steps: an arithmetic or compare instruction writes hidden condition-code
+flags (=ZF=, =SF=, =OF=, =CF=) in a status register, and a later jump
+reads those flags. MIPS omits condition-code flags entirely. Every
+conditional branch in the core ISA is one of two equality tests,
+=beq rs, rt, label= or =bne rs, rt, label=, paired with unconditional
+=j label=.
+
+Removing hidden flags simplifies the datapath and pipeline. Instructions
+never create implicit data dependencies through a global flags register,
+so hardware avoids extra forwarding paths and hazard checks. Equality is
+fast in hardware (an XOR tree plus a zero detector), whereas magnitude
+comparisons (=<=, =>=) require a full subtraction and carry chain. MIPS
+keeps the branch stage fast by handling equality inside =beq= and =bne=,
+and delegating less-than comparisons to =slt=, which writes =1= or =0=
+into an explicit general register.
+
+Note also how MIPS encodes branch targets. Both =beq= and =bne= are
+I-type instructions with a 16-bit signed word offset relative to
+=PC + 4=, giving a reach of roughly =-128 KB= to =+128 KB=. Unconditional
+=j= is J-type with a 26-bit word target concatenated with the upper 4
+bits of =PC + 4=. Labels hide the offset math during assembly, but the
+distinction matters when you count instruction formats and dynamic
+branch costs.
+
+* Comparisons with slt and the six-operator table
+
+Because =beq= and =bne= test only equality, MIPS builds all four
+ordering comparisons (=<=, ~>=~, =>=, ~<=~) by pairing a set-on-less-than
+instruction with a branch against =$zero=. The four real course
+instructions are:
+
+- =slt rd, rs, rt= sets ~rd = 1~ if signed =rs < rt=, else =0=.
+- =slti rt, rs, imm= sets ~rt = 1~ if signed =rs < sign_ext(imm)=, else =0=.
+- =sltu rd, rs, rt= sets ~rd = 1~ if unsigned =rs < rt=, else =0=.
+- =sltiu rt, rs, imm= sets ~rt = 1~ if unsigned =rs < sign_ext(imm)=, else =0=.
+
+Assemblers accept pseudo-instructions such as =blt=, =ble=, =bgt=, and
+=bge=, which expand to =slt= plus =beq= or =bne= using =$at=. HW1 and
+exam questions routinely forbid pseudo-branches, so write the
+two-instruction sequence directly.
+
+** Signed versus unsigned comparison
+
+=slt= treats both 32-bit registers as two's-complement signed integers,
+while =sltu= treats them as unsigned 32-bit magnitudes. For
+~$s0 = 0xFFFFFFFF~ and ~$s1 = 1~:
+
+- =slt $t0, $s0, $s1= produces ~$t0 = 1~, because =-1 < 1= in signed
+  arithmetic.
+- =sltu $t0, $s0, $s1= produces ~$t0 = 0~, because =4294967295 > 1= in
+  unsigned arithmetic.
+
+Watch =sltiu= carefully: the 16-bit immediate is still *sign-extended*
+to 32 bits before the unsigned comparison runs. Thus =sltiu $t0, $s0, -1=
+compares =$s0= as unsigned against =0xFFFFFFFF=, not =0x0000FFFF=.
+
+** Complete C-to-MIPS comparison table
+
+Suppose C variables =a= and =b= live in =$s0= and =$s1=, =$t0= is a
+scratch register, and you branch to =L= when the C condition holds:
+
+| C test | Signed MIPS (branch to L) | Unsigned MIPS (branch to L) |
+|--------+---------------------------+-----------------------------|
+| ~a == b~ | =beq $s0, $s1, L= | =beq $s0, $s1, L= |
+| ~a != b~ | =bne $s0, $s1, L= | =bne $s0, $s1, L= |
+| =a < b= | =slt $t0, $s0, $s1; bne $t0, $zero, L= | =sltu $t0, $s0, $s1; bne $t0, $zero, L= |
+| ~a >= b~ | =slt $t0, $s0, $s1; beq $t0, $zero, L= | =sltu $t0, $s0, $s1; beq $t0, $zero, L= |
+| =a > b= | =slt $t0, $s1, $s0; bne $t0, $zero, L= | =sltu $t0, $s1, $s0; bne $t0, $zero, L= |
+| ~a <= b~ | =slt $t0, $s1, $s0; beq $t0, $zero, L= | =sltu $t0, $s1, $s0; beq $t0, $zero, L= |
+
+Two symmetries let you derive any row without memorizing six patterns:
+
+- Swap the operands of =slt= to flip =<= into =>= (=a > b= is =b < a=).
+- Flip =bne $t0, $zero= to =beq $t0, $zero= to negate the test
+  (~a >= b~ is ~!(a < b)~, and ~a <= b~ is ~!(b < a)~).
+
+For a 16-bit signed constant =C=, replace =slt= with =slti $t0, $s0, C=
+for =a < C= and ~a >= C~. For ~a <= C~ on integers, rewrite as
+=a < C + 1= using =slti $t0, $s0, C+1= (so ~i <= 12~ becomes
+=slti $t0, $s0, 13=), provided =C + 1= fits in 16-bit signed range.
+
+** Unsigned bounds-check trick with sltu
+
+Checking whether a signed array index =i= lies in ~0 <= i < limit~
+normally looks like two separate comparisons: ~i >= 0~ and =i < limit=.
+MIPS collapses both checks into a *single* unsigned comparison when
+=limit= is non-negative and fits in signed 32-bit range (=< 2^31=):
+
+#+NAME: sltu-bounds-trick
+#+BEGIN_SRC text
+# $s0 = index (signed), $s1 = limit (0 <= limit < 2^31)
+sltu $t0, $s0, $s1      # $t0 = 1 iff 0 <= index < limit
+beq  $t0, $zero, OOB    # branch if index < 0 OR index >= limit
+#+END_SRC
+
+The trick works because every negative two's-complement integer has bit
+31 set to =1=. Under unsigned interpretation, any negative value is at
+least =0x80000000= (=2^31 = 2147483648=), which is strictly greater than
+any valid positive =limit=.
+
+| Signed index | 32-bit hex | Unsigned value | Limit | sltu result | Meaning |
+|--------------+------------+----------------+-------+-------------+---------|
+| -1 | 0xFFFFFFFF | 4294967295 | 4 | 0 | out of bounds |
+| 0 | 0x00000000 | 0 | 4 | 1 | in bounds |
+| 2 | 0x00000002 | 2 | 4 | 1 | in bounds |
+| 4 | 0x00000004 | 4 | 4 | 0 | out of bounds |
+| 5 | 0x00000005 | 5 | 4 | 0 | out of bounds |
+
+Even when ~limit = 0~, =sltu= evaluates to =0= for every 32-bit pattern
+because no unsigned integer is less than =0=. Compilers rely on this
+idiom for both array bounds checks and =switch= jump-table guards.
+
+* Translating if and if/else statements
+
+Because MIPS fetches sequentially by default, the cleanest translation
+tests the *negated* condition and branches *away* from the =then= block.
+
+** Inverted branch-away versus branch-then-jump
+
+Consider ~if (i == j) f = g + h; else f = g - h;~ with =f..j= in
+=$s0..$s4=. In the branch-away layout preferred in T3, you invert
+~i == j~ into =bne $s3, $s4, ELSE= and let the =then= body fall through,
+ending with =j EXIT= before =ELSE:=.
+
+The alternative branch-then-jump form keeps the positive test
+(=beq $s3, $s4, THEN=) and branches into =THEN=. On a single-branch
+=if= without an =else=, branch-then-jump requires an extra =j EXIT= to
+skip over =THEN=:
+
+- Branch-away =if= (no =else=): =bne= skips the body; 1 branch, 0 jumps.
+- Branch-then-jump =if= (no =else=): =beq= jumps to =THEN=, followed by
+  =j EXIT=; 2 control transfers and 1 extra static instruction.
+
+In a full =if/else=, branch-away also keeps the common =then= path
+sequential with a non-taken branch and matches the top-to-bottom order
+of the C source.
+
+** Control-flow diagrams for if/else and while
+
+Both =if/else= and =while= invert the C test so the taken branch exits
+the block to skip:
+
+#+NAME: cfg-ifelse-while
+#+BEGIN_SRC diagram
+  if (cond) { then } else { else }        while (cond) { body }
+
+       +--------------------+                  +--------------------+
+       | test !cond         |             +--->| test !cond         |
+       | (branch to ELSE)   |             |    | (branch to DONE)   |
+       +---------+----------+             |    +---------+----------+
+                 |                        |              |
+        false    |    true                |     false    |    true
+        (fall)   |   (taken)              |     (fall)   |   (taken)
+                 v         \              |              v         \
+       +----------------+   \             |    +----------------+   \
+       | then-body      |    |            |    | loop-body      |    |
+       | j EXIT         |    |            |    | j LOOP         |    |
+       +-------+--------+    |            |    +-------+--------+    |
+               |             v            |            |             v
+               |     +---------------+    +------------+       +----------+
+               |     | ELSE:         |                         | DONE:    |
+               |     | else-body     |                         +----------+
+               |     +-------+-------+
+               v             v
+             +-----------------+
+             | EXIT:           |
+             +-----------------+
+#+END_SRC
+
+** Runnable example: HW1 Q1(a) unconditional tail
+
+HW1 Q1(a) translates ~if (i == j) f = g + h; f = f - i;~. Because
+~f = f - i;~ sits *outside* the =if=, it executes on both paths, so
+=EXIT= lands before =sub=. This program runs both cases
+(~i=j=5, g=20, h=10~ giving =25=, and ~i=5, j=6, f=100~ giving =95=).
+
+#+NAME: hw1-q1a-if
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    # Case 1: i = 5, j = 5, g = 20, h = 10 -> f = (20 + 10) - 5 = 25
+    addi $s0, $zero, 0      # f = 0
+    addi $s1, $zero, 20     # g = 20
+    addi $s2, $zero, 10     # h = 10
+    addi $s3, $zero, 5      # i = 5
+    addi $s4, $zero, 5      # j = 5
+
+    bne  $s3, $s4, EXIT1    # if (i != j) skip then-body
+    add  $s0, $s1, $s2      # f = g + h
+EXIT1:
+    sub  $s0, $s0, $s3      # f = f - i (always runs)
+
+    add  $a0, $s0, $zero
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32     # space
+    li   $v0, 11
+    syscall
+
+    # Case 2: i = 5, j = 6, f = 100 -> skip add, f = 100 - 5 = 95
+    addi $s0, $zero, 100    # f = 100
+    addi $s3, $zero, 5      # i = 5
+    addi $s4, $zero, 6      # j = 6
+
+    bne  $s3, $s4, EXIT2    # if (i != j) skip then-body
+    add  $s0, $s1, $s2      # skipped
+EXIT2:
+    sub  $s0, $s0, $s3      # f = f - i (always runs)
+
+    add  $a0, $s0, $zero
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10     # newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 25 95
+
+* Translating while and for loops
+
+Every C =for (init; cond; update) body;= loop lowers to the same
+five-part MIPS skeleton as a =while= loop.
+
+** Canonical loop layout
+
+Place initialization once before =LOOP:=, test the *negated* exit
+condition at the top, run the body and update, and jump back:
+
+- *Init*: set loop counter and accumulators before =LOOP:=.
+- *Test*: evaluate the negated condition and branch to =DONE= when false.
+- *Body*: execute the loop statements.
+- *Update*: increment the counter or advance array pointers by =4= bytes.
+- *Back-edge*: execute =j LOOP= to repeat the test.
+
+** Walkthrough: HW1 Q1(c) and the off-by-one trap
+
+HW1 Q1(c) translates ~for (i = 0; i <= 12; i++) sum += 3;~ with =i= in
+=$s0= and =sum= in =$s1=. Because the bound is inclusive (~i <= 12~),
+=i= takes 13 values (=0..12=), leaving ~sum = 39~ and final ~i = 13~.
+
+The classic off-by-one trap is writing =slti $t0, $s0, 12= instead of
+=slti $t0, $s0, 13=. Using =12= implements =i < 12=, stopping after 12
+iterations (~sum = 36~). Rewrite ~i <= 12~ as =i < 13= with
+=slti $t0, $s0, 13; beq $t0, $zero, DONE=, or load =12= into =$t1= and
+test =12 < i= with =slt $t0, $t1, $s0; bne $t0, $zero, DONE=.
+
+#+NAME: hw1-q1c-for
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    addi $s0, $zero, 0      # i = 0
+    addi $s1, $zero, 0      # sum = 0
+
+LOOP:
+    slti $t0, $s0, 13       # $t0 = 1 while i <= 12 (i.e. i < 13)
+    beq  $t0, $zero, DONE   # exit when i >= 13
+    addi $s1, $s1, 3        # sum += 3
+    addi $s0, $s0, 1        # i++
+    j    LOOP
+
+DONE:
+    add  $a0, $s1, $zero    # print sum (39)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32     # space
+    li   $v0, 11
+    syscall
+    add  $a0, $s0, $zero    # print final i (13)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10     # newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 39 13
+
+* Short-circuit logical && and || in MIPS
+
+C guarantees left-to-right short-circuit evaluation for =&&= and =||=.
+In =A && B=, if =A= is false, =B= must never execute. In =A || B=, if
+=A= is true, =B= must never execute. Evaluating both operands and
+combining them with bitwise =and= or =or= breaks C semantics whenever
+the right side dereferences memory or divides by a variable.
+
+** Exact templates for && and ||
+
+Compare the two short-circuit patterns side by side. In the =||=
+template, the first test branches *into* =THEN= on success while the
+second test branches *out* to =EXIT= on failure. In the =&&= template,
+*both* tests invert their condition and branch to =EXIT= on failure.
+
+#+NAME: short-circuit-templates
+#+BEGIN_SRC text
+# Pattern 1: if (a == 0 || b == 0) { then } EXIT:
+# $s0 = a, $s1 = b
+    beq  $s0, $zero, THEN   # if (a == 0) short-circuit to THEN
+    bne  $s1, $zero, EXIT   # else if (b != 0) skip THEN
+THEN:
+    # then-body runs if a == 0 OR b == 0
+EXIT:
+
+# Pattern 2: if (i < n && A[i] != 0) { then } EXIT:
+# $s0 = i, $s1 = n, $s2 = base address of A
+    slt  $t0, $s0, $s1      # test i < n FIRST
+    beq  $t0, $zero, EXIT   # if (i >= n) skip load completely
+    sll  $t1, $s0, 2        # byte offset = 4 * i
+    add  $t1, $s2, $t1      # $t1 = &A[i]
+    lw   $t2, 0($t1)        # safe: guaranteed i < n
+    beq  $t2, $zero, EXIT   # if (A[i] == 0) skip THEN
+    # then-body runs only when i < n AND A[i] != 0
+EXIT:
+#+END_SRC
+
+Testing =i < n= *before* computing =&A[i]= and executing =lw= is not
+optional. When ~i == n~, loading =A[i]= before checking the bound reads
+past the end of the array, triggering an invalid-address fault on
+unmapped memory or reading stale data. Using =sltu $t0, $s0, $s1= in
+place of =slt= guards against negative =i= at the same time.
+
+** Runnable example: bounds check and short-circuit guard
+
+This program applies the single-instruction =sltu= bounds check to
+~index = -1~, ~index = 2~, and ~index = 5~ against ~limit = 4~, printing
+=1= when in bounds and =0= when out of bounds.
+
+#+NAME: bounds-and-short-circuit
+#+BEGIN_SRC mips
+.text
+.globl main
+main:
+    addi $s1, $zero, 4      # limit = 4
+
+    # Test 1: index = -1 (0xFFFFFFFF unsigned >= 4 -> 0)
+    addi $s0, $zero, -1
+    sltu $t0, $s0, $s1
+    add  $a0, $t0, $zero
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+
+    # Test 2: index = 2 (0 <= 2 < 4 -> 1)
+    addi $s0, $zero, 2
+    sltu $t0, $s0, $s1
+    add  $a0, $t0, $zero
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+
+    # Test 3: index = 5 (5 >= 4 -> 0)
+    addi $s0, $zero, 5
+    sltu $t0, $s0, $s1
+    add  $a0, $t0, $zero
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 0 1 0
+
+** Constrained-register C translation rules
+
+HW1 Q1 enforces register discipline that carries directly into exams:
+
+- Keep each C variable in its assigned =$s= register; never clobber a
+  variable's =$s= register with an intermediate value.
+- Store comparison booleans, byte offsets (=4 * i=), and loaded array
+  elements in =$t0..$t9=.
+- Preserve C scope: if a statement sits after an =if= without braces or
+  an =else=, place the merge label *before* that statement.
+- Avoid pseudo-instructions (=blt=, =bge=, =mul=, =move=) when basic
+  MIPS is required; use =add rd, rs, $zero= for copies and
+  =sll $t0, $s0, 2= for word-index scaling.
+
+* Switch statements and jump tables
+
+A dense C =switch (k)= with cases =0, 1, 2, 3= does not need a linear
+chain of =beq= tests. Instead, the compiler stores the code addresses of
+=L0=, =L1=, =L2=, and =L3= in a 4-word *jump table* in =.data= and
+dispatches in constant =O(1)= time via indirect jump =jr=.
+
+** Jump table layout and dispatch sequence
+
+The five-step dispatch checks =k= with =sltu=, scales =k= by =4= bytes,
+adds the base address of =JTABLE=, loads the target label address, and
+jumps to it:
+
+#+NAME: switch-jump-table-diagram
+#+BEGIN_SRC diagram
+  k in $s0        .data: JTABLE                 .text: case handlers
+  --------        +------------------+          +-------------------+
+  sltu k < 4      | JTABLE+0:  &L0   |--------->| L0: case 0; j END |
+  beq 0, EXIT     +------------------+          +-------------------+
+  sll t0, k, 2    | JTABLE+4:  &L1   |--------->| L1: case 1; j END |
+  add t0, base    +------------------+          +-------------------+
+  lw  t1, 0(t0)   | JTABLE+8:  &L2   |--------->| L2: case 2; j END |
+  jr  t1          +------------------+          +-------------------+
+                  | JTABLE+12: &L3   |--------->| L3: case 3; j END |
+                  +------------------+          +-------------------+
+#+END_SRC
+
+Here is the canonical L3 translation for a 4-case =switch (k)= with =k=
+in =$s0= and =f, g, h, i, j= in =$s1..$s5=:
+
+#+NAME: switch-jump-table-code
+#+BEGIN_SRC text
+.data
+JTABLE: .word L0, L1, L2, L3
+
+.text
+    addi $t2, $zero, 4      # number of cases = 4
+    sltu $t0, $s0, $t2      # $t0 = 1 iff 0 <= k < 4
+    beq  $t0, $zero, EXIT   # out of range -> default/exit
+    sll  $t0, $s0, 2        # $t0 = 4 * k (word offset)
+    la   $t1, JTABLE        # base address of jump table
+    add  $t0, $t1, $t0      # $t0 = &JTABLE[k]
+    lw   $t1, 0($t0)        # $t1 = target address L_k
+    jr   $t1                # jump to case handler
+
+L0: add  $s1, $s4, $s5      # f = i + j
+    j    EXIT
+L1: add  $s1, $s2, $s3      # f = g + h
+    j    EXIT
+L2: sub  $s1, $s2, $s3      # f = g - h
+    j    EXIT
+L3: sub  $s1, $s4, $s5      # f = i - j
+EXIT:
+#+END_SRC
+
+Each case ends with =j EXIT= to implement C's =break;= (omitting
+=j EXIT= implements C fall-through). Because the bounds guard uses
+=sltu=, both =k < 0= and ~k >= 4~ exit safely without indexing outside
+=JTABLE=. When case labels are sparse (such as =0=, =100=, =10000=), a
+jump table wastes memory, so compilers fall back to a sequence of =beq=
+branches or a binary search tree of =slt= tests.
+
+* Hand-tracing unknown MIPS code
+
+HW1 Q5 reverses the task: given an uncommented MIPS loop over memory
+arrays, determine the final array contents and the exact *dynamic
+instruction count*.
+
+** HW1 Q5 state-table trace and dynamic instruction count
+
+Build a state table with one row per iteration and count every
+*executed* instruction, including the final sentinel-exit check.
+
+Consider the HW1 Q5 sentinel-terminated loop scanning word arrays =A=
+and =B= with pointers =$s2= and =$s3= and swap counter =$s4=. Whenever
+=A[i] < B[i]=, it swaps =A[i]= and =B[i]= in memory and increments =$s4=.
+For ~A = [9, 2, 7, 0]~ and ~B = [4, 8, 3, 0]~, the loop has three paths:
+
+- Non-swap (~A[i] >= B[i]~): =lw=, =beq= (not taken), =lw=, =slt=, =beq=
+  (taken to =NEXT=), =addi=, =addi=, =j= -> *8* dynamic instructions.
+- Swap (=A[i] < B[i]=): =lw=, =beq= (not taken), =lw=, =slt=, =beq= (not
+  taken), =sw=, =sw=, =addi=, =addi=, =addi=, =j= -> *11* dynamic
+  instructions.
+- Sentinel exit (~A[i] == 0~): =lw=, =beq= (taken to =DONE=) -> *2*
+  dynamic instructions.
+
+| Iter | $s2 (A[i]) | $s3 (B[i]) | $t0 | $t1 | $t2 | Action | Dyn instr |
+|------+------------+------------+-----+-----+-----+--------+-----------|
+| 0 | &A[0] | &B[0] | 9 | 4 | 0 | skip swap | 8 |
+| 1 | &A[1] | &B[1] | 2 | 8 | 1 | swap A[1], B[1]; $s4=1 | 11 |
+| 2 | &A[2] | &B[2] | 7 | 3 | 0 | skip swap | 8 |
+| 3 | &A[3] | &B[3] | 0 | - | - | sentinel exit to DONE | 2 |
+
+Summing the last column gives ~8 + 11 + 8 + 2 = 29~ dynamic instructions
+inside =LOOP= (plus 3 setup instructions before =LOOP=, 32 total to
+=DONE=). Final memory holds ~A = [9, 8, 7, 0]~ (element-wise maximum)
+and ~B = [4, 2, 3, 0]~ (element-wise minimum), with ~$s4 = 1~.
+
+** Effect of inverting the branch condition
+
+Exams frequently ask what happens if a single branch is flipped, such as
+changing =beq $t2, $zero, NEXT= to =bne $t2, $zero, NEXT=. Now the loop
+*skips* when =A[i] < B[i]= (~$t2 == 1~) and *swaps* when ~A[i] >= B[i]~
+(~$t2 == 0~):
+
+| Iter | $t0 (A[i]) | $t1 (B[i]) | $t2 | Action with flipped bne | Dyn instr |
+|------+------------+------------+-----+-------------------------+-----------|
+| 0 | 9 | 4 | 0 | swap A[0], B[0]; $s4=1 | 11 |
+| 1 | 2 | 8 | 1 | skip swap | 8 |
+| 2 | 7 | 3 | 0 | swap A[2], B[2]; $s4=2 | 11 |
+| 3 | 0 | - | - | sentinel exit to DONE | 2 |
+
+Flipping that single opcode changes *both* the data result and the
+instruction count: =A= becomes =[4, 2, 3, 0]= (element-wise minimum),
+=B= becomes =[9, 8, 7, 0]= (element-wise maximum), swaps double from =1=
+to =2=, and dynamic loop instructions rise from =29= to
+~11 + 8 + 11 + 2 = 32~.
+
+** Runnable example: sentinel-terminated conditional swap
+
+Set a breakpoint at =NEXT= and compare the Registers and Data panels
+against each row of the original trace table above.
+
+#+NAME: array-cond-swap
+#+BEGIN_SRC mips
+.data
+arrA: .word 9, 2, 7, 0
+arrB: .word 4, 8, 3, 0
+
+.text
+.globl main
+main:
+    la   $s2, arrA          # pointer into A
+    la   $s3, arrB          # pointer into B
+    addi $s4, $zero, 0      # swap count = 0
+
+LOOP:
+    lw   $t0, 0($s2)        # $t0 = A[i]
+    beq  $t0, $zero, DONE   # stop on sentinel 0
+    lw   $t1, 0($s3)        # $t1 = B[i]
+    slt  $t2, $t0, $t1      # $t2 = 1 if A[i] < B[i]
+    beq  $t2, $zero, NEXT   # skip swap if A[i] >= B[i]
+    sw   $t1, 0($s2)        # A[i] = old B[i]
+    sw   $t0, 0($s3)        # B[i] = old A[i]
+    addi $s4, $s4, 1        # swaps++
+NEXT:
+    addi $s2, $s2, 4        # advance A pointer
+    addi $s3, $s3, 4        # advance B pointer
+    j    LOOP
+
+DONE:
+    la   $s2, arrA          # print A[0], A[1], A[2]
+    lw   $a0, 0($s2)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    lw   $a0, 4($s2)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 32
+    li   $v0, 11
+    syscall
+    lw   $a0, 8($s2)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $s4, $zero    # print swap count (1)
+    li   $v0, 1
+    syscall
+    addi $a0, $zero, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 9 8 7
+: 1
+
+* Drill
+
+- Translate ~if (a > b) c = a - b; else c = b - a;~ using only =slt=,
+  =beq=, =sub=, and =j=, with =a, b, c= in =$s0, $s1, $s2=. *Answer:*
+  =slt $t0, $s1, $s0= (=b < a=), =beq $t0, $zero, ELSE=,
+  =sub $s2, $s0, $s1=, =j EXIT=, =ELSE: sub $s2, $s1, $s0=, =EXIT:=.
+- Rewrite =hw1-q1c-for= for ~for (i = 12; i >= 0; i--) sum += 3;~ and
+  verify iteration count and final =i=. *Answer:* initialize
+  =addi $s0, $zero, 12=, test =slt $t0, $s0, $zero= plus
+  =bne $t0, $zero, DONE=, decrement =addi $s0, $s0, -1=; runs 13 times
+  with ~sum = 39~ and final ~i = -1~.
+- Translate ~if (a < 10 && b != 0) c = 1;~ with short-circuiting so
+  ~b != 0~ is skipped when ~a >= 10~. *Answer:* =slti $t0, $s0, 10=,
+  =beq $t0, $zero, EXIT=, =beq $s1, $zero, EXIT=, =addi $s2, $zero, 1=,
+  =EXIT:=.
+- Predict the result of =sltu $t0, $s0, $s1= when ~$s0 = -5~ and
+  ~$s1 = 10~. *Answer:* ~$t0 = 0~, because =-5= is =0xFFFFFFFB=
+  (=4294967291= unsigned), which is not less than =10=.
+- In =switch (k)= with 6 cases (=0..5=), what happens if you forget
+  =sll $t0, $s0, 2= before =add $t0, $t1, $t0=? *Answer:* for ~k = 1~,
+  =lw $t1, 0($t0)= attempts a word load at =JTABLE + 1=, raising an
+  unaligned word-address exception.
+- Change =arrA= to =[1, 2, 3, 0]= and =arrB= to =[4, 5, 6, 0]= in
+  =array-cond-swap= and find the dynamic instruction count inside
+  =LOOP=. *Answer:* all 3 elements swap (11 instructions each) plus 2
+  for the sentinel exit, giving ~3 * 11 + 2 = 35~ dynamic instructions.
+- Evaluate =slt $t0, $s0, $s1= and =sltu $t0, $s0, $s1= by hand for
+  ~$s0 = 0x80000000~ and ~$s1 = 0x7FFFFFFF~. *Answer:* =slt= gives =1=
+  (=-2147483648 < 2147483647=), while =sltu= gives =0=
+  (=2147483648 > 2147483647=).
+
+* Common traps
+
+- Using pseudo-branches (=blt=, =ble=, =bgt=, =bge=) on HW1 or exam
+  questions that restrict solutions to basic MIPS instructions.
+- Writing =slti $t0, $s0, 12= for ~i <= 12~, which drops the final
+  iteration (~i = 12~) and produces =36= instead of =39=.
+- Confusing =beq $t0, $zero= (branches when =slt= was *false*) with
+  =bne $t0, $zero= (branches when =slt= was *true*).
+- Loading =A[i]= before checking =i < n= in ~if (i < n && A[i] != 0)~,
+  breaking C short-circuit semantics and risking an out-of-bounds fault.
+- Placing the =EXIT= label after an unconditional statement that sits
+  outside an =if= block, causing the skipped path to miss it.
+- Forgetting =sll $t0, $s0, 2= when indexing a word array or jump table,
+  or advancing a word pointer by =1= instead of =4= bytes.
+- Omitting =j EXIT= at the end of a =switch= case handler, causing
+  unintended fall-through into the next case.
+- Omitting the final sentinel-check iteration (=lw= plus taken =beq=)
+  when counting dynamic instructions in HW1 Q5.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026) -- Lecture 3: MIPS ISA (Part 3: Control Flow, Switch Jump Tables, and C Translation)
+HKUST ELEC2350 (Fall 2026) -- Tutorial 3: MIPS ISA Part 2 (Branching, slt, and Loop Templates)
+HKUST ELEC2350 (Fall 2026) -- MIPS Reference Cheatsheet
+HKUST ELEC2350 (Fall 2026) -- Homework 1, Questions 1 and 5
+#+END_SRC

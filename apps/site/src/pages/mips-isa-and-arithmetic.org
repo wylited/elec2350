@@ -1,0 +1,475 @@
+#+TITLE: MIPS ISA: Registers, Arithmetic, Shifts, and Bitwise Ops
+#+SUBTITLE: The 32-register file, signed vs unsigned arithmetic, shift mechanics, and the extension asymmetry
+
+Every MIPS32 arithmetic, shift, and bitwise instruction operates exclusively on 32-bit registers and encodes into a single 32-bit word. Understanding how the 32-register file, signed versus unsigned overflow, 5-bit shift counts, and 16-bit immediate extension rules interact prevents the most frequent exam errors in ELEC2350.
+
+* Design principles and load/store
+
+MIPS is a reduced instruction set computer (RISC) architecture shaped by four hardware design principles. Every encoding boundary and datapath choice you encounter later in the course follows directly from these four rules.
+
+| Design principle                  | Concrete MIPS32 ISA consequence                                      |
+|-----------------------------------+----------------------------------------------------------------------|
+| Simplicity favors regularity      | Fixed 32-bit instruction width; arithmetic ops take 3 operands       |
+| Smaller is faster                 | 32 architectural registers keep register-file access delay low       |
+| Make the common case fast         | 16-bit immediates inside I-type instructions avoid memory loads      |
+| Good design demands good compromises | Three formats (R, I, J) share 32-bit length; 32-bit constants take 2 ops |
+
+- *Simplicity favors regularity*: every instruction is 32 bits wide, and every R-type ALU instruction reads two source registers (=rs=, =rt=) and writes one destination register (=rd=). Uniform operand positions allow instruction decode and register reads to start in parallel.
+- *Smaller is faster*: expanding the register file from 32 to 128 registers would lengthen physical wires, add multiplexer levels, and widen every register-index field from 5 bits to 7 bits. Keeping 32 registers keeps the clock cycle short and fits three 5-bit indices inside 32 bits.
+- *Make the common case fast*: small constants such as loop increments (=+1=, =-1=) and array offsets appear in almost every basic block. Embedding a 16-bit immediate inside I-type instructions eliminates the memory fetch that a constant table would require.
+- *Good design demands good compromises*: a 32-bit instruction word cannot hold an opcode, a register index, and a full 32-bit constant at the same time. MIPS preserves fixed 32-bit instruction length by splitting formats into R, I, and J, and assembling 32-bit constants with =lui= plus =ori=.
+
+** Load/store architecture
+
+MIPS enforces a strict *load/store* architecture. Arithmetic, shift, comparison, and bitwise instructions can read and write only the 32-bit register file; they never specify memory addresses. Only dedicated data-transfer instructions (=lw=, =sw=, =lh=, =lhu=, =sh=, =lb=, =lbu=, =sb=) move data between RAM and registers.
+
+To increment a C variable =x= stored in memory, a MIPS program must emit three distinct steps: load the word from memory into a register (=lw=), add =1= in the register file (=addi=), and store the updated word back to memory (=sw=). Separating memory access from ALU execution keeps ALU instructions predictable in latency and lets a five-stage pipeline overlap instruction fetch, register read, ALU execution, and data memory access cleanly.
+
+* The 32-register file
+
+The processor exposes 32 general-purpose 32-bit registers numbered =$0= through =$31=, alongside two special multiply/divide registers (=HI= and =LO=) and the program counter (=PC=) that are not addressed by register number.
+
+| Number | Name      | ABI role                            | Preserved across call |
+|--------+-----------+-------------------------------------+-----------------------|
+| 0      | =$zero=   | Constant 0 (hardwired)              | n/a (read-only)       |
+| 1      | =$at=     | Assembler temporary                 | No                    |
+| 2-3    | =$v0-$v1= | Function return values, syscall ID  | No                    |
+| 4-7    | =$a0-$a3= | Function arguments 1 to 4           | No                    |
+| 8-15   | =$t0-$t7= | Temporaries (caller-saved)          | No                    |
+| 16-23  | =$s0-$s7= | Saved temporaries (callee-saved)    | Yes                   |
+| 24-25  | =$t8-$t9= | Additional temporaries (caller-saved) | No                  |
+| 26-27  | =$k0-$k1= | Reserved for OS kernel / exceptions | n/a (do not use)      |
+| 28     | =$gp=     | Global pointer (static data base)   | Yes                   |
+| 29     | =$sp=     | Stack pointer (top of stack)        | Yes                   |
+| 30     | =$fp=     | Frame pointer                       | Yes                   |
+| 31     | =$ra=     | Return address (written by =jal=)   | Yes                   |
+
+** Hardwired $zero and hardware-enforced rules
+
+Silicon hardware enforces only two register behaviors across the entire 32-register file:
+
+- Register =$0= (=$zero=) is physically tied to constant =0x00000000=. Reading =$zero= always returns =0=. Writing to =$zero= does not raise an exception; the hardware discards the write silently.
+- Jump-and-link (=jal=) writes the return address =PC + 4= into register =$31= (=$ra=).
+
+Because =$zero= is always available as a source operand, MIPS omits dedicated opcodes for several common operations and synthesizes them with =$zero=:
+
+- *Register copy*: =add $t0, $t1, $zero= or =addu $t0, $t1, $zero= copies =$t1= into =$t0=.
+- *Two's-complement negation*: =sub $t0, $zero, $t1= computes =-$t1= (trapping on =-2^31=); =subu $t0, $zero, $t1= wraps.
+- *Bitwise NOT*: =nor $t0, $t1, $zero= computes =~$t1=.
+- *Load small signed constant*: =addi $t0, $zero, -42= sets =$t0 = -42=.
+
+** Preserved versus non-preserved registers
+
+Every other role in the register table is a software ABI contract between caller and callee functions:
+
+- *Preserved (callee-saved)*: =$s0-$s7=, =$gp=, =$sp=, =$fp=, and =$ra= must hold identical values when a function returns as when it was called. If a callee uses any of these registers, it must push their original values onto the stack in its prologue and restore them in its epilogue.
+- *Non-preserved (caller-saved)*: =$t0-$t9=, =$a0-$a3=, and =$v0-$v1= may be freely overwritten by any callee. If a caller needs a value in =$t0= after a =jal= call, the caller must save =$t0= before the call or place the value in an =$s= register.
+- *Reserved*: never store live program data in =$at= (the assembler clobbers it when expanding pseudo-instructions) or =$k0-$k1= (exception handlers overwrite them asynchronously).
+
+* Integer arithmetic
+
+MIPS provides six core 32-bit addition and subtraction instructions. At the ALU adder level, every pair (=add=/=addu=, =sub=/=subu=, =addi=/=addiu=) executes the exact same 32-bit two's-complement binary arithmetic. The trailing =u= controls only whether signed overflow triggers an exception trap.
+
+| Instruction | Format | Operation                  | Immediate range   | Signed overflow |
+|-------------+--------+----------------------------+-------------------+-----------------|
+| =add=       | R      | =rd = rs + rt=             | n/a               | Traps           |
+| =addu=      | R      | =rd = rs + rt=             | n/a               | Wraps mod 2^32  |
+| =sub=       | R      | =rd = rs - rt=             | n/a               | Traps           |
+| =subu=      | R      | =rd = rs - rt=             | n/a               | Wraps mod 2^32  |
+| =addi=      | I      | =rt = rs + SignExt(imm16)= | =-32768..32767=   | Traps           |
+| =addiu=     | I      | =rt = rs + SignExt(imm16)= | =-32768..32767=   | Wraps mod 2^32  |
+
+** Why MIPS omits subi
+
+MIPS has no =subi= instruction because =addi= already carries a signed 16-bit two's-complement immediate. To subtract a small positive constant such as =57= (=0x39=), negate the constant and write =addi $t4, $t2, -57=. Omitting =subi= saves an opcode while covering the common case with one instruction.
+
+Watch the asymmetric 16-bit signed boundary =-32768..32767= (=-2^15= to =2^15 - 1=):
+
+- Subtracting =32768= fits in one instruction: =addi $t0, $t1, -32768= is valid because =-32768= is representable in 16-bit two's complement (=0x8000=).
+- Adding =32768= (or subtracting =-32768=) does *not* fit in =addi= because =+32768= exceeds =32767=. You must load =32768= into a register with =ori $t2, $zero, 32768= (zero-extended) and then execute =add $t0, $t1, $t2=.
+
+** Overflow detection: trap versus wrap
+
+Signed two's-complement overflow occurs only when operands have compatible signs that force the result across the 32-bit sign boundary (=-2^31 = -2147483648= to =2^31 - 1 = 2147483647=):
+
+| Operation | Operand A sign | Operand B sign | Result sign indicating overflow |
+|-----------+----------------+----------------+---------------------------------|
+| =A + B=   | Positive (>=0) | Positive (>=0) | Negative (< 0, bit 31 is 1)     |
+| =A + B=   | Negative (< 0) | Negative (< 0) | Non-negative (>=0, bit 31 is 0) |
+| =A - B=   | Positive (>=0) | Negative (< 0) | Negative (< 0, bit 31 is 1)     |
+| =A - B=   | Negative (< 0) | Positive (>=0) | Non-negative (>=0, bit 31 is 0) |
+
+Adding operands of opposite signs can never overflow; subtracting operands of the same sign can never overflow.
+
+- When =add=, =addi=, or =sub= detects signed overflow, the CPU raises an arithmetic overflow exception and leaves the destination register unchanged.
+- When =addu=, =addiu=, or =subu= executes, the CPU suppresses the overflow exception and wraps the 32-bit result modulo =2^32=. C compilers emit =addu=, =addiu=, and =subu= even for signed C =int= variables and pointer arithmetic because C does not trap on integer overflow.
+- Critical detail on =addiu=: the =u= means "no overflow trap", *not* "zero-extend the immediate". =addiu= still sign-extends its 16-bit immediate from =-32768..32767=, which is why =addiu $sp, $sp, -16= is legal and decrements the stack pointer by 16 without trapping.
+
+* Shift instructions
+
+MIPS provides three shift directions—logical left, logical right, and arithmetic right—in both fixed-amount (immediate =shamt=) and variable-amount (register) R-type forms.
+
+| Instruction | Format | Operation (32-bit)                   | Shift count source  |
+|-------------+--------+--------------------------------------+---------------------|
+| =sll=       | R      | =rd = rt << shamt= (0s on right)     | 5-bit =shamt= 0..31 |
+| =srl=       | R      | =rd = rt >>> shamt= (0s on left)     | 5-bit =shamt= 0..31 |
+| =sra=       | R      | =rd = rt >> shamt= (copy bit 31)     | 5-bit =shamt= 0..31 |
+| =sllv=      | R      | =rd = rt << (rs & 31)=               | Low 5 bits of =rs=  |
+| =srlv=      | R      | =rd = rt >>> (rs & 31)=              | Low 5 bits of =rs=  |
+| =srav=      | R      | =rd = rt >> (rs & 31)=               | Low 5 bits of =rs=  |
+
+Check the operand order on variable shifts carefully: in =sllv $rd, $rt, $rs=, the *second* operand (=$rt=) is the value being shifted and the *third* operand (=$rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
+
+** Arithmetic meaning: multiply, unsigned divide, and floor division
+
+- *Logical left shift (=sll=)*: shifting left by =k= bits multiplies the value by =2^k= modulo =2^32=. Unlike =add=, =sll= never traps on overflow; bits shifted past bit 31 are discarded.
+- *Logical right shift (=srl=)*: inserts =0= bits into the vacant upper positions regardless of the sign bit. For an unsigned integer, =srl= by =k= divides by =2^k= and truncates toward zero. Applied to a negative signed word, =srl= clears bit 31 and turns the number positive (for example, =-16 = 0xFFFFFFF0= shifted logically right by 2 becomes =0x3FFFFFFC = 1073741820=).
+- *Arithmetic right shift (=sra=)*: replicates bit 31 (the sign bit) into the vacant upper positions. For any signed integer, =sra= by =k= divides by =2^k= and *floors toward negative infinity*. On even negative multiples of =2^k=, flooring matches C division: =-16 >> 2 = -4=. On odd negative numbers, they diverge: =-7= is =0xFFFFFFF9=, so =sra= by 1 yields =0xFFFFFFFC = -4=, whereas C integer division =-7 / 2= truncates toward zero and yields =-3=.
+
+** The 5-bit shamt limit and the canonical nop
+
+In R-type machine encoding, the =shamt= field occupies bits 10..6 (5 bits), so its legal unsigned range is strictly =0..31=. Any fixed shift instruction with a constant of =32= or greater is unencodable in hardware.
+
+The canonical MIPS =nop= (no operation) is =sll $zero, $zero, 0=. Every field (=opcode=, =rs=, =rt=, =rd=, =shamt=, =funct=) is zero, so =nop= encodes as the 32-bit all-zero word =0x00000000=.
+
+#+NAME: srl-vs-sra
+#+BEGIN_SRC mips
+.text
+main:
+    addi $t0, $zero, -16      # 0xFFFFFFF0
+    sra  $t1, $t0, 2          # 0xFFFFFFFC = -4
+    srl  $t2, $t0, 2          # 0x3FFFFFFC = 1073741820
+    addi $t3, $zero, -7       # 0xFFFFFFF9
+    sra  $t4, $t3, 1          # 0xFFFFFFFC = -4 (floors toward -inf)
+
+    add  $a0, $t1, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t2, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t4, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: -4
+: 1073741820
+: -4
+
+* Bitwise operations and the extension asymmetry
+
+MIPS provides four R-type bitwise instructions (=and=, =or=, =xor=, =nor=) and three I-type bitwise immediate instructions (=andi=, =ori=, =xori=). There is no =nori= instruction and no standalone hardware =not= instruction.
+
+| Instruction | Format | Operation                  | Primary bit-manipulation use       |
+|-------------+--------+----------------------------+------------------------------------|
+| =and=       | R      | =rd = rs & rt=             | Clear bits (0 in mask clears bit)  |
+| =or=        | R      | =rd = rs | rt=             | Set bits (1 in mask forces bit 1)  |
+| =xor=       | R      | =rd = rs ^ rt=             | Toggle bits (1 in mask flips bit)  |
+| =nor=       | R      | =rd = ~(rs | rt)=          | Invert: =nor $t0, $t1, $zero=      |
+| =andi=      | I      | =rt = rs & ZeroExt(imm16)= | Extract low 16-bit field           |
+| =ori=       | I      | =rt = rs | ZeroExt(imm16)= | Combine low 16 bits after =lui=    |
+| =xori=      | I      | =rt = rs ^ ZeroExt(imm16)= | Flip selected bits in low 16 bits  |
+
+Because =A NOR 0 = ~(A | 0) = ~A=, MIPS synthesizes bitwise NOT in one hardware instruction: =nor $t0, $t1, $zero= computes =~$t1=. Passing =$zero= for both sources (=nor $t0, $zero, $zero=) produces =0xFFFFFFFF = -1= without any immediate operand.
+
+** Sign-extend versus zero-extend
+
+Every I-type instruction embeds a 16-bit immediate that must be widened to 32 bits before entering the ALU. MIPS uses *two different extension rules* depending on the instruction class:
+
+| Extension rule | I-type instructions                          | Immediate range   | 16-bit =0xFFFF= becomes |
+|----------------+----------------------------------------------+-------------------+-------------------------|
+| Sign-extend    | =addi=, =addiu=, =slti=, =sltiu=, =lw=, =sw= | =-32768..32767=   | =0xFFFFFFFF= (=-1=)     |
+| Zero-extend    | =andi=, =ori=, =xori=                        | =0..65535=        | =0x0000FFFF= (=65535=)  |
+
+This asymmetry is deliberate: arithmetic offsets and comparisons frequently use negative values (such as =-4= or =-1=), whereas logical masks operate on raw bit patterns where sign-extending bit 15 would accidentally flood bits 31..16 with =1= bits.
+
+#+NAME: zero-ext-trap
+#+BEGIN_SRC mips
+.text
+main:
+    addi $t0, $zero, -1       # sign-extends 0xFFFF -> 0xFFFFFFFF = -1
+    ori  $t1, $zero, 0xFFFF   # zero-extends 0xFFFF -> 0x0000FFFF = 65535
+
+    lui  $t2, 0xBBBB
+    ori  $t2, $t2, 0xBBB0     # $t2 = 0xBBBBBBB0
+    andi $t2, $t2, 0xFFFF     # $t2 = 0x0000BBB0 = 48048 (upper 16 bits cleared)
+
+    add  $a0, $t0, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t1, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t2, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: -1
+: 65535
+: 48048
+
+* HW1 Q3 exact worked bit-manipulation clinic
+
+HW1 Q3 tests shifts and immediate zero-extension together using two starting registers:
+
+- =$t0 = 0xBBBBBBBB= (binary =1011 1011 1011 1011 1011 1011 1011 1011=)
+- =$t1 = 0x1234589A= (binary =0001 0010 0011 0100 0101 1000 1001 1010=)
+
+Walk through all three sub-questions bit by bit.
+
+** Part (a): sll by 4 then or
+
+Execute =sll $t2, $t0, 4= followed by =or $t2, $t2, $t1=.
+
+- Shifting =0xBBBBBBBB= left by 4 bits shifts by exactly one hex digit and inserts =0= in the lowest nibble: =$t2 = 0xBBBBBBB0=.
+- Now OR each nibble of =0xBBBBBBB0= with =0x1234589A=: =B|1=B=, =B|2=B=, =B|3=B=, =B|4=F=, =B|5=F=, =B|8=B=, =B|9=B=, =0|A=A=.
+- Result: =$t2 = 0xBBBFFBBA= (signed 32-bit decimal =-1145046086=).
+
+** Part (b): sll by 4 then andi with -1 (0xFFFF)
+
+On paper and in SPIM, HW1 Q3(b) writes =sll $t2, $t0, 4= followed by =andi $t2, $t2, -1=.
+
+- Step 1 gives =$t2 = 0xBBBBBBB0=.
+- Step 2 is the classic zero-extension trap. SPIM accepts =-1= and encodes its low 16 bits into the instruction's immediate field as =0xFFFF=. When the CPU executes =andi=, hardware *zero-extends* =0xFFFF= to =0x0000FFFF= (not =0xFFFFFFFF=).
+- Masking =0xBBBBBBB0 & 0x0000FFFF= clears the entire upper halfword and keeps the lower halfword intact: =$t2 = 0x0000BBB0= (decimal =48048=).
+- Kernel spelling note: our browser MIPS32 kernel enforces strict unsigned =0..65535= bounds on =andi=, =ori=, and =xori= and rejects negative literals. Write =andi $t2, $t2, 0xFFFF= in runnable code blocks, while recognizing that =andi $t2, $t2, -1= on paper exams and in SPIM encodes that exact same =0xFFFF= immediate.
+
+** Part (c): srl by 3 then andi with 0xFFEF
+
+Execute =srl $t2, $t0, 3= followed by =andi $t2, $t2, 0xFFEF=.
+
+- Write =0xBBBBBBBB= in binary: eight copies of =1011=. Shifting right logically by 3 bits inserts =000= at the left. Each =1011= boundary carries its low 3 bits (=011=) into the next nibble, turning the top nibble into =0001= (=1=) and every remaining nibble into =0111= (=7=): =$t2 = 0x17777777=.
+- Next, =andi $t2, $t2, 0xFFEF= zero-extends =0xFFEF= to =0x0000FFEF=.
+- The upper four nibbles (=1777=) are masked with =0000= -> =0000=. In the lower four nibbles, =7777 & FFEF= clears bit 4 (=7 & E = 0111 & 1110 = 0110 = 6=), yielding =$t2 = 0x00007767= (decimal =30567=).
+
+| Sub-question | Shift step result | Masking instruction           | Final hex    | Signed decimal |
+|--------------+-------------------+-------------------------------+--------------+----------------|
+| HW1 Q3(a)    | =0xBBBBBBB0=      | =or $t2, $t2, $t1=            | =0xBBBFFBBA= | =-1145046086=  |
+| HW1 Q3(b)    | =0xBBBBBBB0=      | =andi $t2, $t2, 0xFFFF= (-1)  | =0x0000BBB0= | =48048=        |
+| HW1 Q3(c)    | =0x17777777=      | =andi $t2, $t2, 0xFFEF=       | =0x00007767= | =30567=        |
+
+#+NAME: hw1-q3-bitops
+#+BEGIN_SRC mips
+.text
+main:
+    lui  $t0, 0xBBBB
+    ori  $t0, $t0, 0xBBBB     # $t0 = 0xBBBBBBBB
+    lui  $t1, 0x1234
+    ori  $t1, $t1, 0x589A     # $t1 = 0x1234589A
+
+    # Part (a): sll 4 + or -> 0xBBBFFBBA = -1145046086
+    sll  $t2, $t0, 4
+    or   $t2, $t2, $t1
+
+    # Part (b): sll 4 + andi 0xFFFF -> 0x0000BBB0 = 48048
+    sll  $t3, $t0, 4
+    andi $t3, $t3, 0xFFFF
+
+    # Part (c): srl 3 + andi 0xFFEF -> 0x00007767 = 30567
+    srl  $t4, $t0, 3
+    andi $t4, $t4, 0xFFEF
+
+    add  $a0, $t2, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t3, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t4, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: -1145046086
+: 48048
+: 30567
+
+* Building 32-bit constants
+
+Because an I-type instruction holds only 16 immediate bits, MIPS loads an arbitrary 32-bit constant in two instructions: =lui= (load upper immediate) followed by =ori= (OR immediate).
+
+=lui $rt, imm16= copies =imm16= into bits 31..16 of =$rt= and zeroes bits 15..0. A following =ori $rt, $rt, low16= zero-extends =low16= to =0x0000low16= and ORs it into the cleared lower halfword without touching bits 31..16.
+
+#+NAME: lui-ori-diagram
+#+BEGIN_SRC diagram
+lui $t0, 0x1234
++-------------------------------+-------------------------------+
+| 0001 0010 0011 0100 (0x1234)  | 0000 0000 0000 0000 (0x0000)  |
++-------------------------------+-------------------------------+
+ 31                           16 15                            0
+
+ori $t0, $t0, 0x5678   (immediate zero-extended to 0x00005678)
++-------------------------------+-------------------------------+
+| 0000 0000 0000 0000 (0x0000)  | 0101 0110 0111 1000 (0x5678)  |
++-------------------------------+-------------------------------+
+
+Result in $t0 = 0x12345678
++-------------------------------+-------------------------------+
+| 0001 0010 0011 0100 (0x1234)  | 0101 0110 0111 1000 (0x5678)  |
++-------------------------------+-------------------------------+
+#+END_SRC
+
+** Why lui plus addi fails when bit 15 is 1
+
+Do not replace =ori= with =addi= when building a 32-bit constant. Whenever bit 15 of the lower halfword is =1= (any lower halfword in =0x8000..0xFFFF=), =addi= sign-extends the lower halfword to =0xFFFFlow16=, which is negative and *borrows 1 from the upper halfword*.
+
+- Counterexample: to build =0x1234FFFF=, writing =lui $t0, 0x1234= followed by =addi $t0, $t0, -1= (=0xFFFF=) computes =0x12340000 + 0xFFFFFFFF = 0x1233FFFF=, off by =0x00010000=.
+- Fix: =lui $t0, 0x1234= followed by =ori $t0, $t0, 0xFFFF= zero-extends =0xFFFF= to =0x0000FFFF= and yields =0x1234FFFF= for every bit pattern.
+- Note on memory addressing: when pairing =lui= with =lw $t1, low16($t0)= (where =lw= *must* sign-extend =low16=), compilers pre-increment the =lui= upper half by =1= whenever bit 15 of =low16= is =1=. For constant synthesis in registers, always use =lui= + =ori=.
+
+#+NAME: lui-ori-and-nor
+#+BEGIN_SRC mips
+.text
+main:
+    lui  $t0, 0x1234
+    ori  $t0, $t0, 0x5678     # $t0 = 0x12345678 = 305419896
+    nor  $t1, $t0, $zero      # $t1 = 0xEDCBA987 = -305419897
+    nor  $t2, $zero, $zero    # $t2 = 0xFFFFFFFF = -1
+
+    add  $a0, $t0, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t1, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    add  $a0, $t2, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 305419896
+: -305419897
+: -1
+
+* HW1 Q4 valid versus invalid instruction clinic
+
+When an exam asks whether a MIPS line is a valid *hardware* instruction, run a four-point check in order:
+
+- Does the mnemonic exist in MIPS32 hardware (not a pseudo-instruction or invented name like =subi=)?
+- Are the operand count and types right (registers versus immediates)?
+- Does any 16-bit immediate fit its exact range (signed =-32768..32767= for =addi=/=addiu=/=slti=/=lw=/=sw=; unsigned =0..65535= for =andi=/=ori=/=xori=)?
+- Does any fixed shift amount (=shamt=) fit in 5 unsigned bits (=0..31=)?
+
+The table below covers all four canonical HW1 Q4 traps with their verdict, hardware reason, and valid hardware rewrite.
+
+| Instruction                | Verdict | Hardware reason                              | Valid hardware rewrite                                                     |
+|----------------------------+---------+----------------------------------------------+----------------------------------------------------------------------------|
+| =addi $t1, $t2, 65536=     | Invalid | =65536= exceeds 16-bit signed max =32767=    | =lui $at, 1=; =add $t1, $t2, $at=                                          |
+| =subi $t4, $t2, 0x39=      | Invalid | No =subi= opcode exists in MIPS32            | =addi $t4, $t2, -57= (negate =0x39= and use =addi=)                        |
+| =ori $t2, $t5, 0x1A2B3C4D= | Invalid | 32-bit immediate exceeds 16-bit =0..65535=   | =lui $at, 0x1A2B=; =ori $at, $at, 0x3C4D=; =or $t2, $t5, $at=              |
+| =sll $s5, $s2, 0x26=       | Invalid | =0x26= (=38=) exceeds 5-bit =shamt= (=0..31=) | =sll $s5, $s2, 31=; =sll $s5, $s5, 7= (or =add $s5, $zero, $zero=, since >=32 yields 0) |
+
+Notice the two ways to fix =sll $s5, $s2, 0x26=: splitting =38= into =31 + 7= (=sll $s5, $s2, 31= followed by =sll $s5, $s5, 7=) is valid hardware MIPS, and because shifting any 32-bit word left by 32 or more bits pushes every bit out, the result is always =0=—so =add $s5, $zero, $zero= achieves the exact same result in one instruction.
+
+** Lab 1 instruction-budget discipline
+
+Lab 1 and exam optimization problems often cap the number of hardware instructions or disallow pseudo-instructions (=li=, =la=, =move=, =not=). Keep these single-instruction hardware patterns ready:
+
+- *Zero a register without immediates*: =sub $s0, $s0, $s0=, =xor $s0, $s0, $s0=, or =add $s0, $zero, $zero= each clear =$s0= in one R-type instruction.
+- *Load a 16-bit constant in one op*: =addi $t0, $zero, -12= handles =-32768..32767=; =ori $t0, $zero, 0xF000= handles =0..65535=.
+- *Invert or set all ones in one op*: =nor $t0, $t1, $zero= computes =~$t1=; =nor $t0, $zero, $zero= or =addi $t0, $zero, -1= sets =$t0 = 0xFFFFFFFF=.
+- *Count expanded hardware instructions, not source lines*: =li $t0, 0x12345678= and =la $t0, label= each expand to *two* hardware instructions (=lui= + =ori=). Always count the post-expansion instruction stream.
+
+* Pseudo-instruction expansion and $at clobbering
+
+Assemblers such as SPIM, MARS, and this browser kernel accept convenient pseudo-instructions and expand them into one or more real MIPS32 hardware instructions before generating machine code. Whenever an expansion needs a temporary register, the assembler uses =$at= (register =$1=), which is why hand-written code must never keep live values in =$at=.
+
+| Pseudo-instruction        | Real MIPS32 expansion                                         | Uses =$at= | Hardware ops |
+|---------------------------+---------------------------------------------------------------+------------+--------------|
+| =move $t0, $t1=           | =addu $t0, $t1, $zero=                                        | No         | 1            |
+| =li $t0, 42= (16-bit)     | =addiu $t0, $zero, 42= (or =ori= for =0..65535=)              | No         | 1            |
+| =li $t0, 0x12345678=      | =lui $t0, 0x1234=; =ori $t0, $t0, 0x5678=                     | No         | 2            |
+| =la $t0, label=           | =lui $t0, upper(label)=; =ori $t0, $t0, lower(label)=         | No         | 2            |
+| =not $t0, $t1=            | =nor $t0, $t1, $zero=                                         | No         | 1            |
+| =neg $t0, $t1=            | =sub $t0, $zero, $t1=                                         | No         | 1            |
+| =blt $t0, $t1, L=         | =slt $at, $t0, $t1=; =bne $at, $zero, L=                      | Yes        | 2            |
+| =bge $t0, $t1, L=         | =slt $at, $t0, $t1=; =beq $at, $zero, L=                      | Yes        | 2            |
+| =bgt $t0, $t1, L=         | =slt $at, $t1, $t0=; =bne $at, $zero, L=                      | Yes        | 2            |
+| =ble $t0, $t1, L=         | =slt $at, $t1, $t0=; =beq $at, $zero, L=                      | Yes        | 2            |
+
+* Drill
+
+- *Q1 (Bitwise NOT):* Write one real MIPS32 instruction that computes =$t0 = ~$t1=. *Answer:* =nor $t0, $t1, $zero=.
+- *Q2 (32-bit constant):* Load =0xABCD8001= into =$s0= using only real MIPS32 instructions. Why would =lui= followed by =addi= fail? *Answer:* =lui $s0, 0xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
+- *Q3 (Shift comparison):* Given =$t0 = 0xFFFFFFF8= (=-8=), compute =srl $t1, $t0, 1= and =sra $t2, $t0, 1= in hex and signed decimal. *Answer:* =srl= gives =0x7FFFFFFC= (=2147483644=); =sra= gives =0xFFFFFFFC= (=-4=).
+- *Q4 (Validity check):* Is =addi $t0, $t1, 40000= a valid hardware instruction? Fix it. *Answer:* Invalid because =40000 > 32767=; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
+- *Q5 (HW1 Q3 variant):* Given =$t0 = 0x12345678=, what is the result of =srl $t1, $t0, 8= followed by =andi $t1, $t1, 0x00FF=? *Answer:* =srl= yields =0x00123456=, and =andi 0x00FF= extracts the low byte =0x00000056= (=86=).
+
+* Common traps
+
+- *Writing =subi=:* MIPS has no =subi=; negate the constant and use =addi=.
+- *Assuming =andi $t0, $t0, -1= keeps all 32 bits:* =andi= zero-extends =0xFFFF= to =0x0000FFFF=, wiping out the upper 16 bits.
+- *Pairing =lui= with =addi= for 32-bit constants:* any lower halfword with bit 15 = 1 (=0x8000..0xFFFF=) sign-extends negative and subtracts 1 from the upper halfword; always pair =lui= with =ori=.
+- *Passing =shamt >= 32= to =sll=/=srl=/=sra=:* the 5-bit =shamt= field holds only =0..31=.
+- *Storing user values in =$at=:* pseudo-instructions such as =blt= and =bge= silently overwrite =$at=.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026, Prof. Zhiyao XIE):
+- Lecture 3 (L3-mips-isa.md): RISC design principles, 32-register file, arithmetic, shifts, bitwise ops, pseudo-instructions
+- Tutorial 2 (T2-MIPS-ISA-Part1.md), Lab 1 (Lab1-mips-assembly.md), Homework 1 Q3 and Q4
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Sections 2.1-2.6
+#+END_SRC

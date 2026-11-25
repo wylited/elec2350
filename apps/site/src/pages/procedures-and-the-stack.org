@@ -1,0 +1,603 @@
+#+TITLE: Procedures, Stack Frames, and Recursion
+#+SUBTITLE: Calling conventions, jal/jr mechanics, downward-growing stack frames, and recursive tracing
+
+A MIPS processor has one register file shared by every function in your program. Without a discipline for passing arguments, returning values, and backing up registers in memory, any function call would destroy the state of its caller. This guide covers the MIPS32 calling convention, the downward-growing stack, frame pointers, multi-argument and local-array frames, nested calls, single and double recursion, and tail-call optimization tested in ELEC2350.
+
+* The six-step procedure call protocol
+
+Every procedure call in MIPS follows the same six-step handoff between caller and callee.
+
+- Place arguments where the callee can read them: the first four word-sized arguments go in =$a0= through =$a3=.
+- Transfer control to the callee with =jal target=, which records the return address in =$ra= and jumps to =target=.
+- Acquire storage on the stack if the callee needs to preserve registers or hold local data, by decrementing =$sp=.
+- Perform the procedure body, reading arguments and computing the result.
+- Place the return value where the caller can read it: =$v0= (and =$v1= for a second word).
+- Restore any saved registers, release the stack frame by incrementing =$sp=, and return control with =jr $ra=.
+
+* Control transfer: jal, jr, and leaf vs non-leaf
+
+MIPS splits control transfer into two instructions: one that links and jumps, and one that jumps through a register.
+
+** How jal and jr work
+
+The instruction =jal target= (jump-and-link) performs two atomic operations in a single step:
+
+- Store the address of the next instruction into =$ra=: ~$ra = PC + 4~.
+- Load the target address into the program counter: ~PC = target~.
+
+When the callee finishes, it executes =jr $ra= (jump register), which copies =$ra= back into =PC=. Execution resumes at the instruction immediately after the caller's =jal=.
+
+Because =jal= writes to a single dedicated register (=$ra=), hardware keeps the common case fast: no memory write occurs on the jump itself. The trade-off is that software must back up =$ra= whenever a procedure calls another procedure.
+
+** Leaf vs non-leaf procedures
+
+Procedures fall into two categories based on whether they make further calls:
+
+- A *leaf procedure* calls no other procedures. It never executes =jal=, so =$ra= stays intact from entry to exit. A leaf procedure does not need to save =$ra= on the stack, and if it uses only temporary registers =$t0= through =$t9=, it needs no stack frame at all.
+- A *non-leaf procedure* calls at least one other procedure (including itself, in recursion). Because its own =jal= overwrites =$ra=, a non-leaf procedure must save =$ra= on the stack before making any call and restore =$ra= before executing =jr $ra=.
+
+| Property               | Leaf procedure          | Non-leaf procedure              |
+|------------------------+-------------------------+---------------------------------|
+| Executes =jal=         | Never                   | At least once                   |
+| Must save =$ra=        | No                      | Always                          |
+| Must save =$s0=..=$s7= | Only those it modifies  | Only those it modifies          |
+| Can have 0-byte frame  | Yes (if no =$s= writes) | No (minimum 4 bytes for =$ra=)  |
+
+* The downward-growing stack and frame layout
+
+The stack is a region of memory managed as a last-in, first-out buffer by the stack pointer register =$sp=. In this kernel, =$sp= starts at =0x7fffeffc= near the top of user memory and grows *downward*, from high addresses toward low addresses.
+
+By convention, =$sp= always points to the *last occupied word* (the lowest-address word currently in use), not to the next free slot. Every word pushed onto the stack must stay 4-byte aligned so =lw= and =sw= never fault. That convention fixes the exact order of every push and pop:
+
+- *Push* =N= bytes (where =N= is a multiple of 4): decrement =$sp= first with =addi $sp, $sp, -N=, then store words at offsets =0($sp)= through =(N - 4)($sp)=.
+- *Pop* =N= bytes: load saved words from =0($sp)= through =(N - 4)($sp)= first, then increment =$sp= with =addi $sp, $sp, N=.
+
+Never read or write at a negative offset below =$sp= (such as =-4($sp)=). Memory below =$sp= is unallocated and can be overwritten at any time by interrupts or later calls. Every procedure must also balance =$sp= on every return path so that =$sp= on exit equals =$sp= on entry.
+
+** Prologue and epilogue symmetry
+
+Every non-trivial MIPS procedure splits into three phases:
+
+- *Prologue* (at entry): decrement =$sp= once for the full frame size and store =$ra=, =$fp= (if used), and any modified =$s= registers.
+- *Body*: compute results, call helpers, and place the return value in =$v0=.
+- *Epilogue* (at exit): reload every saved register from the exact same offsets used in the prologue, add the frame size back to =$sp=, and execute =jr $ra=.
+
+* Frame pointer vs stack pointer
+
+Most textbook MIPS functions allocate a single fixed-size frame in the prologue and release it in the epilogue. Because =$sp= never moves during the body of a fixed-size frame, constant offsets from =$sp= reach every saved register and local variable without touching =$fp=.
+
+When a procedure changes =$sp= dynamically mid-body (for example, pushing extra arguments for a nested call or allocating a variable-sized local buffer), =$sp=-relative offsets shift after every adjustment. Setting the *frame pointer* =$fp= once in the prologue anchors a fixed reference address inside the activation record:
+
+- Save the caller's =$fp= on the stack alongside =$ra=.
+- Set =$fp= to the top word of the new frame (or to the caller's entry =$sp=).
+- Access caller-pushed arguments (5th and beyond) at fixed positive offsets above =$fp=, and access saved registers and local arrays at fixed negative offsets below =$fp=, regardless of how =$sp= moves later.
+- In the epilogue, restore =$sp= and the caller's old =$fp= before =jr $ra=.
+
+#+NAME: activation-record-diagram
+#+BEGIN_SRC diagram
+High address
+  +----------------------------------------+
+  |  Caller's 6th argument (a5)            |  +8($fp)  (above callee frame)
+  +----------------------------------------+
+  |  Caller's 5th argument (a4)            |  +4($fp)
+  +----------------------------------------+ <-- $fp (fixed frame base)
+  |  Saved $ra   (return address)          |   0($fp)  or  28($sp)
+  +----------------------------------------+
+  |  Saved $fp   (caller's old $fp)        |  -4($fp)  or  24($sp)
+  +----------------------------------------+
+  |  Saved $s0   (callee-saved register)   |  -8($fp)  or  20($sp)
+  +----------------------------------------+
+  |  Saved $s1   (callee-saved register)   | -12($fp)  or  16($sp)
+  +----------------------------------------+
+  |  Local array buf[3]                    | -16($fp)  or  12($sp)
+  |  Local array buf[2]                    | -20($fp)  or   8($sp)
+  |  Local array buf[1]                    | -24($fp)  or   4($sp)
+  |  Local array buf[0]  (&buf[0] = $sp)   | -28($fp)  or   0($sp)
+  +----------------------------------------+ <-- $sp (last occupied word)
+  |  Free stack space (grows downward)     |
+  v                                        v
+Low address
+#+END_SRC
+
+Each active procedure owns one contiguous block between its caller's =$sp= and its own =$sp=. That block is its *stack frame* (or *activation record*).
+
+* Register contract: caller-saved vs callee-saved
+
+Saving all 32 registers on every call would flood memory with useless traffic. MIPS splits registers into two groups so each side saves only what it actually needs.
+
+| Registers      | Group        | Preserved across call | Who saves it                          |
+|----------------+--------------+-----------------------+---------------------------------------|
+| =$t0= to =$t9= | Temporaries  | No (caller-saved)     | Caller, if needed after =jal=         |
+| =$a0= to =$a3= | Arguments    | No (caller-saved)     | Caller, if needed after =jal=         |
+| =$v0= to =$v1= | Return vals  | No (caller-saved)     | Caller, if needed after =jal=         |
+| =$s0= to =$s7= | Saved        | Yes (callee-saved)    | Callee, if callee modifies it         |
+| =$sp=          | Stack ptr    | Yes (callee-saved)    | Callee (must restore to entry value)  |
+| =$fp=          | Frame ptr    | Yes (callee-saved)    | Callee, if callee modifies it         |
+| =$ra=          | Return addr  | Yes (callee-saved)    | Callee, if callee executes =jal=      |
+
+This split avoids unnecessary loads and stores in both common patterns:
+
+- A leaf procedure can scratch through =$t0= to =$t9= without touching the stack, because the caller is not allowed to assume =$t= registers survive a =jal=.
+- A non-leaf procedure can keep live loop counters or intermediate values in =$s0= to =$s7= across multiple =jal= calls without saving and reloading them around every call, because every callee promises to return =$s= registers unchanged.
+
+* More than four arguments and local arrays on the stack
+
+Two real-world patterns push extra data onto the stack beyond saved registers: passing more than four arguments and allocating local arrays.
+
+** Passing six arguments: =f(a0, a1, a2, a3, a4, a5)=
+
+Arguments 1 through 4 travel in =$a0= through =$a3=. Arguments 5 and 6 (=a4= and =a5=) must be pushed onto the stack by the caller before =jal f=:
+
+- Caller before =jal f=: decrement =$sp= by 8 bytes (=addi $sp, $sp, -8=), store =a4= at =0($sp)= and =a5= at =4($sp)=, then execute =jal f=.
+- Callee =f= at entry (before its own prologue): =a4= sits at =0($sp)= and =a5= sits at =4($sp)=.
+- Callee =f= after its own 12-byte prologue (=addi $sp, $sp, -12= for =$ra=, =$s0=, =$s1=): =$sp= moved down by 12 bytes, so =a4= now sits at =12($sp)= and =a5= sits at =16($sp)=.
+- Caller after =f= returns: =f= restored =$sp= to the entry level, so the caller finishes with =addi $sp, $sp, 8= to pop the two argument words it pushed.
+
+| Moment in execution                   | Location of =a4= | Location of =a5= |
+|---------------------------------------+------------------+------------------|
+| Caller right before =jal f=           | =0($sp)=         | =4($sp)=         |
+| Callee =f= after =addi $sp, $sp, -12= | =12($sp)=        | =16($sp)=        |
+| Callee =f= using =$fp= at entry =$sp= | =0($fp)=         | =4($fp)=         |
+
+** Allocating a local array on the stack
+
+Registers cannot be indexed by a runtime variable, so local arrays live on the stack. To allocate a 4-word array =int buf[4]= inside a function and pass its base pointer to a helper =sum_arr(int *ptr, int n)=:
+
+- Reserve 16 bytes for the 4 words alongside any saved registers (for example, 20 bytes total: =16($sp)= holds =$ra=, and =0($sp)= through =12($sp)= hold =buf[0]= through =buf[3]=).
+- Pass the base address of =buf[0]= by copying =$sp= into =$a0= (=move $a0, $sp=, which expands to =add $a0, $sp, $zero=).
+- Pass the element count =4= in =$a1=, call =jal sum_arr=, then restore =$ra= and pop all 20 bytes before returning.
+
+#+NAME: local-array-helper
+#+BEGIN_SRC mips
+.text
+main:
+    addi $sp, $sp, -20     # 16 bytes for buf[0..3] + 4 bytes for $ra
+    sw   $ra, 16($sp)
+
+    li   $t0, 5
+    sw   $t0, 0($sp)       # buf[0] = 5
+    li   $t0, 10
+    sw   $t0, 4($sp)       # buf[1] = 10
+    li   $t0, 15
+    sw   $t0, 8($sp)       # buf[2] = 15
+    li   $t0, 20
+    sw   $t0, 12($sp)      # buf[3] = 20
+
+    move $a0, $sp          # pass &buf[0] as first argument
+    li   $a1, 4            # pass length = 4 as second argument
+    jal  sum_arr           # $v0 = 5 + 10 + 15 + 20 = 50
+
+    add  $a0, $v0, $zero   # print 50
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    lw   $ra, 16($sp)
+    addi $sp, $sp, 20      # release local array and saved $ra
+    li   $v0, 10
+    syscall
+
+sum_arr:
+    li   $v0, 0            # acc = 0
+    li   $t0, 0            # i = 0
+sum_loop:
+    beq  $t0, $a1, sum_done
+    sll  $t1, $t0, 2       # byte offset = i * 4
+    add  $t1, $a0, $t1     # &buf[i]
+    lw   $t2, 0($t1)       # buf[i]
+    add  $v0, $v0, $t2     # acc += buf[i]
+    addi $t0, $t0, 1
+    j    sum_loop
+sum_done:
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 50
+
+Notice that =sum_arr= is a leaf procedure using only =$t0=, =$t1=, =$t2=, and =$v0=, so it allocates zero bytes of stack space while reading directly out of its caller's stack frame through the pointer in =$a0=.
+
+* Leaf procedure: preserving a saved register
+
+Consider the standard textbook leaf function that computes =(g + h) - (i + j)= using a local variable =f= held in =$s0=:
+
+#+BEGIN_SRC text
+int leaf_example(int g, int h, int i, int j) {
+    int f = (g + h) - (i + j);
+    return f;
+}
+#+END_SRC
+
+Because =leaf_example= writes to =$s0=, it must allocate 4 bytes on the stack, save =$s0= before modifying it, and restore =$s0= before returning. In =main=, we load =999= into =$s0= before calling =leaf_example(10, 20, 5, 8)= and print both the return value (=17=) and =$s0= (=999=) afterward to verify that =$s0= survived intact.
+
+#+NAME: leaf-example
+#+BEGIN_SRC mips
+.text
+main:
+    li   $s0, 999          # caller value that must survive the call
+    li   $a0, 10           # g = 10
+    li   $a1, 20           # h = 20
+    li   $a2, 5            # i = 5
+    li   $a3, 8            # j = 8
+    jal  leaf_example      # $v0 = (10 + 20) - (5 + 8) = 17
+
+    add  $a0, $v0, $zero   # print return value (17)
+    li   $v0, 1
+    syscall
+
+    li   $a0, 32           # print space
+    li   $v0, 11
+    syscall
+
+    add  $a0, $s0, $zero   # print preserved $s0 (999)
+    li   $v0, 1
+    syscall
+
+    li   $a0, 10           # print newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+leaf_example:
+    addi $sp, $sp, -4      # allocate 1 word for $s0
+    sw   $s0, 0($sp)       # save caller's $s0
+
+    add  $t0, $a0, $a1     # $t0 = g + h (caller-saved, no spill needed)
+    add  $t1, $a2, $a3     # $t1 = i + j
+    sub  $s0, $t0, $t1     # f = (g + h) - (i + j)
+    add  $v0, $s0, $zero   # return value in $v0
+
+    lw   $s0, 0($sp)       # restore caller's $s0
+    addi $sp, $sp, 4       # release 1-word frame
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 17 999
+
+Notice that =$t0= and =$t1= are never saved on the stack. As temporaries, they belong to the caller-saved set, so =leaf_example= is free to overwrite them. If you had used =$t2= instead of =$s0= for =f=, this leaf procedure would need zero stack instructions.
+
+* Nested calls and the return-address clobber trap
+
+When a procedure calls another procedure, saving =$ra= is mandatory.
+
+** Why omitting =sw $ra= creates an infinite loop
+
+Suppose =main= calls =outer= with =jal outer= at address =0x00400008=. Hardware sets ~$ra = 0x0040000c~. Now suppose =outer= does not save =$ra= on the stack and executes =jal inner= at address =0x00400040=:
+
+- The =jal inner= instruction overwrites =$ra= with =0x00400044= (the instruction inside =outer= right after =jal inner=).
+- The original return address =0x0040000c= back to =main= is permanently lost.
+- When =inner= finishes, =jr $ra= correctly returns to =0x00400044= inside =outer=.
+- When =outer= reaches its own =jr $ra=, =$ra= still holds =0x00400044=. Control jumps straight back to =0x00400044= inside =outer=, executing the tail of =outer= in an infinite loop until you kill the program.
+
+Every non-leaf procedure must push =$ra= in its prologue and pop =$ra= in its epilogue.
+
+** Nested call done right
+
+Here =sum_sq(a, b)= computes =sq(a) + sq(b)= by calling the leaf helper =sq(x)= twice. Because =sum_sq= makes two calls, three values must survive across them:
+
+- =$ra=, so =sum_sq= can return to =main= after both =jal sq= instructions overwrite =$ra=.
+- =b= (arriving in =$a1=), which we copy into =$s0= because =$a1= is caller-saved and =sq= is not required to preserve it.
+- The first result =sq(a)=, which we copy into =$s1= so it survives the second call =jal sq=.
+
+Allocating a 12-byte frame at entry preserves =$ra=, =$s0=, and =$s1= cleanly.
+
+#+NAME: nested-sum-squares
+#+BEGIN_SRC mips
+.text
+main:
+    li   $a0, 3            # a = 3
+    li   $a1, 4            # b = 4
+    jal  sum_sq            # $v0 = 3*3 + 4*4 = 25
+
+    add  $a0, $v0, $zero   # print 25
+    li   $v0, 1
+    syscall
+
+    li   $a0, 10           # print newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+sum_sq:
+    addi $sp, $sp, -12     # 3-word frame: $ra, $s0, $s1
+    sw   $ra, 8($sp)
+    sw   $s0, 4($sp)
+    sw   $s1, 0($sp)
+
+    add  $s0, $a1, $zero   # save b across first call
+    jal  sq                # $v0 = sq(a), $a0 already holds a
+    add  $s1, $v0, $zero   # save sq(a) across second call
+
+    add  $a0, $s0, $zero   # load b into $a0
+    jal  sq                # $v0 = sq(b)
+    add  $v0, $s1, $v0     # return sq(a) + sq(b)
+
+    lw   $s1, 0($sp)       # restore saved registers
+    lw   $s0, 4($sp)
+    lw   $ra, 8($sp)
+    addi $sp, $sp, 12      # release 12-byte frame
+    jr   $ra
+
+sq:
+    mul  $v0, $a0, $a0     # leaf: no stack frame needed
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 25
+
+If you deleted =sw $ra, 8($sp)= and =lw $ra, 8($sp)= from =sum_sq=, the second =jal sq= would leave =$ra= pointing at =add $v0, $s1, $v0=, and =jr $ra= at the end of =sum_sq= would loop back to that =add= forever while adding 16 on every pass and corrupting =$sp= by adding 12 each iteration.
+
+* Single recursion: tracing factorial
+
+Recursion requires no special hardware support in MIPS. A recursive function is a non-leaf procedure that calls itself: every invocation allocates its own stack frame holding its own =$ra= and its own argument =$a0=.
+
+** Tracing =fact(3)= across calls and unwind
+
+Consider recursive factorial with base case =n < 1= returning =1=:
+
+#+BEGIN_SRC text
+int fact(int n) {
+    if (n < 1) return 1;
+    return n * fact(n - 1);
+}
+#+END_SRC
+
+Each call allocates 8 bytes: =4($sp)= stores =$ra= and =0($sp)= stores =$a0=. Assuming =$sp= starts at =0x7fffeffc= in =main=, =main= calls =fact(3)= with return address =RA_main=, and the recursive =jal fact= inside =fact= has return address =RA_rec=, the stack evolves step by step:
+
+| Step        | Event              | =$sp= after  | Saved =$ra= | Saved =$a0= | =$v0= |
+|-------------+--------------------+--------------+-------------+-------------+-------|
+| Entry       | =main= calls 3     | =0x7fffeffc= | -           | -           | -     |
+| Call 1      | =fact(3)= push     | =0x7fffeff4= | =RA_main=   | =3=         | -     |
+| Call 2      | =fact(2)= push     | =0x7fffefec= | =RA_rec=    | =2=         | -     |
+| Call 3      | =fact(1)= push     | =0x7fffefe4= | =RA_rec=    | =1=         | -     |
+| Call 4      | =fact(0)= push     | =0x7fffefdc= | =RA_rec=    | =0=         | -     |
+| Base return | =fact(0)= pop      | =0x7fffefe4= | =RA_rec=    | -           | =1=   |
+| Unwind 1    | =fact(1)= pop, mul | =0x7fffefec= | =RA_rec=    | =1=         | =1=   |
+| Unwind 2    | =fact(2)= pop, mul | =0x7fffeff4= | =RA_rec=    | =2=         | =2=   |
+| Unwind 3    | =fact(3)= pop, mul | =0x7fffeffc= | =RA_main=   | =3=         | =6=   |
+
+At peak depth (inside =fact(0)=), four 8-byte frames occupy 32 contiguous bytes of the stack:
+
+#+NAME: fact-stack-diagram
+#+BEGIN_SRC diagram
+  0x7fffeffc  +-----------------------+ <-- $sp in main
+              | RA_main | a0 = 3      |  frame 1: fact(3)
+  0x7fffeff4  +-----------------------+
+              | RA_rec  | a0 = 2      |  frame 2: fact(2)
+  0x7fffefec  +-----------------------+
+              | RA_rec  | a0 = 1      |  frame 3: fact(1)
+  0x7fffefe4  +-----------------------+
+              | RA_rec  | a0 = 0      |  frame 4: fact(0)
+  0x7fffefdc  +-----------------------+ <-- $sp at peak depth
+#+END_SRC
+
+Notice the detail on the base return: in =fact(0)=, no =jal= ran inside that invocation, so =$ra= was never modified. The base branch releases its 8-byte frame with =addi $sp, $sp, 8= and executes =jr $ra= directly without needing to reload =$ra= or =$a0=. Every recursive level above it pops its own saved =$a0= and =$ra=, multiplies =n * fact(n - 1)=, and returns to its caller.
+
+** Runnable factorial with stack-depth breakpoints
+
+Set a breakpoint at label =fact:= and step through each entry to watch =$sp= drop by 8 bytes on every call (=0x7fffeffc= to =0x7fffeff4=, =0x7fffefec=, =0x7fffefe4=, =0x7fffefdc=, =0x7fffefd4=, =0x7fffefcc= for =fact(5)= down to =fact(0)=). Set a second breakpoint at =lw $a0, 0($sp)= to watch =$sp= climb back by 8 bytes per unwind while =$v0= accumulates =1=, =1=, =2=, =6=, =24=, and =120=.
+
+Note that =mul $v0, $a0, $v0= is a MIPS pseudo-instruction that expands to =mult $a0, $v0= followed by =mflo $v0=.
+
+#+NAME: recursive-fact
+#+BEGIN_SRC mips
+.text
+main:
+    li   $a0, 5            # compute fact(5) = 120
+    jal  fact
+
+    add  $a0, $v0, $zero   # print 120
+    li   $v0, 1
+    syscall
+
+    li   $a0, 10           # print newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+fact:                      # breakpoint here: watch $sp drop by 8 each call
+    addi $sp, $sp, -8      # allocate 2-word frame ($ra, $a0)
+    sw   $ra, 4($sp)
+    sw   $a0, 0($sp)
+
+    slti $t0, $a0, 1       # $t0 = 1 if n < 1
+    beq  $t0, $zero, fact_rec
+
+    li   $v0, 1            # base case: fact(0) = 1
+    addi $sp, $sp, 8       # pop frame ($ra untouched in base case)
+    jr   $ra
+
+fact_rec:
+    addi $a0, $a0, -1      # argument n - 1
+    jal  fact              # $v0 = fact(n - 1)
+
+    lw   $a0, 0($sp)       # breakpoint here: watch $sp rise and $v0 grow
+    lw   $ra, 4($sp)
+    addi $sp, $sp, 8
+    mul  $v0, $a0, $v0     # $v0 = n * fact(n - 1)
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 120
+
+* Double recursion: recursive Fibonacci
+
+Single recursion (like =fact=) makes one recursive call per frame. Double recursion makes two recursive calls per frame, which requires preserving *three* values across those calls:
+
+#+BEGIN_SRC text
+int fib(int n) {
+    if (n < 2) return n;
+    return fib(n - 1) + fib(n - 2);
+}
+#+END_SRC
+
+To translate =fib(n)= without corrupting state, each frame allocates 12 bytes to save =$ra=, =$s0=, and =$s1=:
+
+- =$ra= must be saved because both =jal fib= calls overwrite =$ra=.
+- =n= must be saved in =$s0= across the first call =fib(n - 1)= so we can compute =n - 2= for the second call.
+- The first return value =fib(n - 1)= (arriving in =$v0=) must be saved in =$s1= across the second call =fib(n - 2)=, because the second call overwrites =$v0=.
+
+Even though =fib(n)= executes an exponential number of total calls, stack memory is reused as each left subtree unwinds before the right subtree starts. Peak stack depth for =fib(n)= is therefore *linear*, ~O(n)~ frames, not exponential:
+
+#+NAME: fib-call-tree-diagram
+#+BEGIN_SRC diagram
+Call tree for fib(4) (9 total calls, peak stack depth = 4 frames):
+                   fib(4)
+                  /      \
+             fib(3)      fib(2)
+            /      \     /    \
+        fib(2)   fib(1) fib(1) fib(0)
+        /    \
+    fib(1)  fib(0)
+#+END_SRC
+
+Run =recursive-fib= below to compute =fib(6) = 8= and =fib(7) = 13=.
+
+#+NAME: recursive-fib
+#+BEGIN_SRC mips
+.text
+main:
+    li   $a0, 6            # fib(6) = 8
+    jal  fib
+    add  $a0, $v0, $zero
+    li   $v0, 1
+    syscall
+
+    li   $a0, 32           # print space
+    li   $v0, 11
+    syscall
+
+    li   $a0, 7            # fib(7) = 13
+    jal  fib
+    add  $a0, $v0, $zero
+    li   $v0, 1
+    syscall
+
+    li   $a0, 10           # print newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+fib:
+    addi $sp, $sp, -12     # 3-word frame: $ra, $s0 (n), $s1 (fib(n-1))
+    sw   $ra, 8($sp)
+    sw   $s0, 4($sp)
+    sw   $s1, 0($sp)
+
+    slti $t0, $a0, 2       # base case: if n < 2, return n
+    beq  $t0, $zero, fib_rec
+    add  $v0, $a0, $zero
+    j    fib_exit
+
+fib_rec:
+    add  $s0, $a0, $zero   # save n across first call
+    addi $a0, $s0, -1      # arg = n - 1
+    jal  fib               # $v0 = fib(n - 1)
+    add  $s1, $v0, $zero   # save fib(n - 1) across second call
+
+    addi $a0, $s0, -2      # arg = n - 2
+    jal  fib               # $v0 = fib(n - 2)
+    add  $v0, $s1, $v0     # $v0 = fib(n - 1) + fib(n - 2)
+
+fib_exit:
+    lw   $s1, 0($sp)       # restore callee-saved registers and $ra
+    lw   $s0, 4($sp)
+    lw   $ra, 8($sp)
+    addi $sp, $sp, 12
+    jr   $ra
+#+END_SRC
+
+#+RESULTS:
+: 8 13
+
+* Tail-call optimization: turning O(n) stack space into O(1)
+
+In standard recursive =fact(n)=, the multiplication =n * fact(n - 1)= happens *after* the recursive call returns. Every active call must keep its frame on the stack until the base case unwinds, consuming ~O(n)~ stack bytes (=8 * (n + 1)= bytes).
+
+If we rewrite factorial with an accumulator =acc=, the recursive call becomes the very last operation in the function (a *tail call*):
+
+#+BEGIN_SRC text
+int fact_tail(int n, int acc) {
+    if (n < 1) return acc;
+    return fact_tail(n - 1, n * acc);
+}
+#+END_SRC
+
+Because nothing runs after the recursive call, we do not need to save =$ra= or =$a0=, and we do not need =jal=. Instead, we overwrite =$a0= and =$a1= in place and jump back to =fact_tail= with =j fact_tail=. The compiler has turned recursion into an ~O(1)~-space loop that never touches =$sp=.
+
+| Version              | Stack bytes for =n = 5= | Asymptotic stack space | Return instruction |
+|----------------------+-------------------------+------------------------+--------------------|
+| Recursive =fact=     | 48 bytes (6 frames)     | ~O(n)~                 | =jr $ra= per frame |
+| Tail =fact_tail=     | 0 bytes (0 frames)      | ~O(1)~                 | Single =jr $ra=    |
+
+#+NAME: tail-fact
+#+BEGIN_SRC mips
+.text
+main:
+    li   $a0, 5            # n = 5
+    li   $a1, 1            # acc = 1
+    jal  fact_tail         # $v0 = 120 with 0 stack bytes used
+
+    add  $a0, $v0, $zero   # print 120
+    li   $v0, 1
+    syscall
+
+    li   $a0, 10           # print newline
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+
+fact_tail:
+    slti $t0, $a0, 1       # if n < 1, return acc
+    beq  $t0, $zero, tail_step
+    add  $v0, $a1, $zero
+    jr   $ra
+
+tail_step:
+    mul  $a1, $a1, $a0     # acc = acc * n
+    addi $a0, $a0, -1      # n = n - 1
+    j    fact_tail         # tail jump: reuses current frame ($sp unchanged)
+#+END_SRC
+
+#+RESULTS:
+: 120
+
+* Drill
+
+- *Q1 (Minimum frame size):* A non-leaf procedure modifies =$s0=, =$s1=, =$t0=, =$t1=, and calls one helper. What is the minimum stack frame size in bytes? *Answer:* 12 bytes (4 bytes each for =$ra=, =$s0=, and =$s1=; =$t0= and =$t1= are caller-saved).
+- *Q2 (Peak stack depth):* Starting at =$sp = 0x7fffeffc=, what is the lowest =$sp= reached during =fib(5)= with a 12-byte frame? *Answer:* peak recursion depth is 5 frames (=fib(5) -> fib(4) -> fib(3) -> fib(2) -> fib(1)=), so =0x7fffeffc - 5 * 12 = 0x7fffeffc - 0x3C = 0x7fffefc0=.
+- *Q3 (Six arguments):* A caller pushes =a4= at =0($sp)= and =a5= at =4($sp)= before =jal foo=. Inside =foo=, the prologue runs =addi $sp, $sp, -16=. At what =$sp=-relative offsets does =foo= read =a4= and =a5=? *Answer:* =16($sp)= and =20($sp)=.
+- *Q4 (Return-address bug):* What happens if a non-leaf function forgets =lw $ra, 8($sp)= before =jr $ra=? *Answer:* =$ra= still points right after the internal =jal=, creating an infinite loop inside the function.
+- *Q5 (Tail recursion):* Why does =fact_tail= use =j fact_tail= instead of =jal fact_tail=? *Answer:* =jal= would overwrite =$ra= with the loop address and lose the original caller's return address; =j= preserves =$ra= and reuses the stack frame in =O(1)= space.
+
+* Common traps
+
+- *Forgetting to save =$ra= in a non-leaf procedure:* the inner =jal= overwrites =$ra= and traps execution in an infinite loop on =jr $ra=.
+- *Returning from a base case without restoring =$sp=:* every return path (including early exits and base cases) must add the frame size back to =$sp=.
+- *Saving =$t= registers in a callee or leaving live values in =$t= across =jal=:* callees save =$s= registers; callers must assume =$t=, =$a=, and =$v= are clobbered by =jal=.
+- *Forgetting to save =fib(n - 1)= across the second recursive call:* the second =jal fib= overwrites =$v0=, so =fib(n - 1)= must live in a callee-saved register or on the stack.
+- *Reading below =$sp= (negative offsets like =-4($sp)=):* always decrement =$sp= before storing, and load before incrementing =$sp=.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026, Prof. Zhiyao XIE):
+- Lecture 3 (L3-mips-isa.md): Procedures, jal/jr, calling convention, stack frames, recursion
+- Tutorial 6 (T6-Stacks-Procedure-Calls.md): Stack tracing, leaf/non-leaf frames, recursive factorial
+- Patterson and Hennessy, Computer Organization and Design (MIPS Edition), Section 2.8
+#+END_SRC

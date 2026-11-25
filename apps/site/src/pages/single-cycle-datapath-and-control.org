@@ -1,0 +1,288 @@
+#+TITLE: The Single-Cycle Processor: Datapath, Control, and Faults
+#+SUBTITLE: Functional units, instruction paths, the 9-signal control table, ALU control, critical paths, and stuck-at faults
+
+In a single-cycle MIPS processor, every instruction fetches, decodes, executes, accesses memory, and writes back within one clock cycle. Because every hardware block activates at most once per cycle, the entire machine reduces to four artifacts: the datapath wiring, the two-level control tables, the critical-path latency sum, and the stuck-at fault behavior.
+
+* The 9-instruction subset and the golden rule
+
+ELEC2350 builds the baseline single-cycle processor around a nine-instruction core subset of MIPS32:
+
+- *R-type ALU*: =add=, =sub=, =and=, =or=, =slt=
+- *Memory transfer*: =lw=, =sw=
+- *Control flow*: =beq=, =j=
+
+Every structural decision in the datapath obeys one constraint:
+
+*Golden rule*: every instruction completes in one clock cycle (=CPI = 1=), and *no functional unit may be used twice in the same cycle*.
+
+Because a combinational block holds only one set of inputs and outputs per clock period, any resource needed twice in one cycle must be duplicated:
+
+- *Separate IMem and DMem*: instruction fetch reads IMem while =lw= or =sw= accesses DMem in the same cycle.
+- *Three separate adders*: one dedicated adder computes =PC + 4=, a second dedicated adder computes the branch target =(PC + 4) + (SignExt(imm16) << 2)=, and the main ALU handles R-type ops, memory addresses, or branch equality comparisons.
+- *Three-port Register File*: R-type, =sw=, and =beq= read two source registers (=rs= and =rt=) simultaneously, while R-type and =lw= write one destination register (=rd= or =rt=) on the rising clock edge.
+
+* Functional units and multiplexers
+
+Every block in the single-cycle datapath is either *stateful* (latched on the rising clock edge) or *combinational* (output settles continuously from its inputs).
+
+| Unit            | Type          | Inputs and outputs                                           | Role in datapath                                 |
+|-----------------+---------------+--------------------------------------------------------------+--------------------------------------------------|
+| =PC=            | State (32b)   | Next PC in; current PC out                                   | Holds byte address of current instruction        |
+| =IMem=          | Read-only mem | 32-bit PC address in; 32-bit =Instr= out                     | Supplies current instruction word (combinational)|
+| =PC+4 Adder=    | Combinational | =PC= and constant =4= in; =PC + 4= out                       | Computes next sequential instruction address     |
+| =Register File= | State + Comb  | Read regs =rs=, =rt=; Write reg, Write data, =RegWrite=      | 2 combinational reads + 1 edge-triggered write   |
+| =Sign-Extend=   | Combinational | =Instr[15:0]= in; 32-bit signed value out                    | Replicates bit 15 across bits 31..16             |
+| =Shift-Left-2=  | Combinational | 32-bit offset (or 26-bit jump) in; shifted value out         | Converts word offset to byte offset (times 4)    |
+| =Main ALU=      | Combinational | Two 32-bit operands + 4-bit =ALUCtrl=; =Result= + =Zero= out | Computes R-type ops, mem address, or =rs - rt=   |
+| =Branch Adder=  | Combinational | =PC + 4= and =SignExt(imm16) << 2= in; branch target out     | Computes target address for =beq=                |
+| =DMem=          | State + Comb  | Address, Write data, =MemRead=, =MemWrite=; Read data out    | Single-port RAM (=MemRead=/=MemWrite= exclusive) |
+
+Data Memory (=DMem=) is single-port and keeps =MemRead= and =MemWrite= mutually exclusive. Reads are combinational; writes commit on the rising clock edge when =MemWrite = 1=.
+
+Five 2-to-1 multiplexers route values between these units:
+
+- *RegDst mux*: selects the Register File write register number—=0= picks =rt= (=Instr[20:16]=, for =lw=), =1= picks =rd= (=Instr[15:11]=, for R-type).
+- *ALUSrc mux*: selects ALU input B—=0= picks Read Data 2 (=rt=, for R-type and =beq=), =1= picks =SignExt(Instr[15:0])= (for =lw= and =sw=).
+- *MemtoReg mux*: selects Register File write-back data—=0= picks ALU =Result= (for R-type), =1= picks DMem =Read Data= (for =lw=).
+- *Branch (PCSrc) mux*: selects between =PC + 4= (=0=) and the Branch Adder target (=1=); driven by =PCSrc = Branch AND Zero=.
+- *Jump mux*: selects between the Branch mux output (=0=) and =(PC + 4)[31:28] : (Instr[25:0] << 2)= (=1=); driven by =Jump=.
+
+* Datapath and two-level control diagram
+
+Main Control decodes only the 6-bit opcode (=Instr[31:26]=) into the control lines and 2-bit =ALUOp=. ALU Control combines =ALUOp[1:0]= with the 6-bit =funct= field (=Instr[5:0]=) to drive the 4-bit =ALU Operation= code.
+
+#+NAME: single-cycle-datapath
+#+BEGIN_SRC diagram
+  +--------------------------------------------------------------------+
+  |                     Jump Target: (PC+4)[31:28] : (Instr[25:0]<<2)  |
+  v                                                                    |
++-------+   +-----+    +------+   +-------+                            |
+|  PC   |-->| +4  |--->|Branch|-->| Jump  |---> next PC (to PC input)  |
++---+---+   +--+--+    | Mux  |   |  Mux  |<--- Jump                   |
+    |          |       +--+---+   +-------+                            |
+    |          v          ^   ^                                        |
+    |       +------+      |   +--- PCSrc = Branch AND Zero             |
+    |       |BrAdd |------+                                            |
+    |       +--+---+                                                   |
+    v          ^ (<<2)                                                 |
++-------+  +-------+                                                   |
+| IMem  |  |SignExt|<-- Instr[15:0]                                    |
++---+---+  +---+---+                                                   |
+    |          |                                                       |
+    |  Instr[31:26] ---> +--------------+ ---> RegDst, ALUSrc,         |
+    |                    | Main Control |      MemtoReg, RegWrite,     |
+    |                    +------+-------+      MemRead, MemWrite,      |
+    |                           | ALUOp[1:0]   Branch, Jump            |
+    |                           v                                      |
+    |  Instr[5:0] -----> +--------------+                              |
+    |   (funct)          | ALU Control  |---> ALUCtrl[3:0]             |
+    |                    +--------------+          |                   |
+    v                                              v                   |
++-----------+    RD1 -------------------------> +-----+                |
+|  RegFile  |    RD2 ---> +--------+ ---------> | ALU |---> Zero       |
+| rs, rt    |      |      |ALUSrc  |<-- SignExt +--+--+                |
+| rd(RegDst)|      |      +--------+               | Result / Addr     |
++-----+-----+      |                               v                   |
+      ^            |        WriteData          +------+    +--------+  |
+      |            +-------------------------->| DMem |--->|MemtoReg|  |
+      |                                        +------+    |  Mux   |  |
+      |                              ALU Result ---------->+---+----+  |
+      +---------------- Write Data (when RegWrite=1) ----------+       |
+#+END_SRC
+
+* Instruction-by-instruction datapath trace
+
+Trace exact register and memory values from Lecture 6 and Lab 3 through all five instruction classes.
+
+** R-type: add $t0, $s1, $s2
+
+Assume =$s1 = 100= and =$s2 = 200=.
+
+- *Fetch and decode*: IMem outputs =opcode = 000000=, =rs = $s1=, =rt = $s2=, =rd = $t0=, =funct = 100000=. Register File outputs =RD1 = 100= and =RD2 = 200=.
+- *Control and ALU*: Main Control sets =RegDst = 1=, =ALUSrc = 0=, =MemtoReg = 0=, =RegWrite = 1=, =ALUOp = 10=. ALU Control decodes =ALUOp = 10= and =funct = 100000= into =0010= (add). ALU outputs =300=.
+- *Write-back*: DMem is idle (=MemRead = 0=, =MemWrite = 0=). =MemtoReg = 0= sends =300= to Register File Write Data; =RegDst = 1= selects =$t0=. On the rising clock edge, =$t0 = 300= and =PC = PC + 4=.
+
+** Load word: lw $t0, 1000($s1)
+
+Assume =$s1 = 100= and =Mem[1100] = 50=.
+
+- *Address calculation*: =ALUSrc = 1= feeds =SignExt(1000)= into ALU input B alongside =RD1 = 100=. =ALUOp = 00= produces =ALUCtrl = 0010= (add), outputting effective address =1100=.
+- *Memory and write-back*: =MemRead = 1= reads =Mem[1100] = 50=. =MemtoReg = 1= routes =50= to Register File; =RegDst = 0= selects =rt = $t0=. Rising edge latches =$t0 = 50=.
+
+** Store word: sw $t0, 1000($s1)
+
+Assume =$t0 = 200= and =$s1 = 100=.
+
+- *Address and data*: =RD1 = 100= and =SignExt(1000)= enter the ALU (=ALUSrc = 1=, =ALUOp = 00= -> =0010=), producing address =1100=. =RD2 = 200= bypasses the ALU directly into DMem Write Data.
+- *Memory write*: =MemWrite = 1= and =RegWrite = 0= (=RegDst = X=, =MemtoReg = X=). Rising edge writes =Mem[1100] = 200= without altering any register.
+
+** Branch on equal: beq $t0, $t1, L1
+
+Assume =PC = 1000=, signed word offset =2=, and =$t0 = $t1 = 200=.
+
+- *Target calculation*: =PC+4= adder computes =1004=. Shift-Left-2 turns offset =2= into byte offset =8=. Branch Adder computes =1004 + 8 = 1012=.
+- *Comparison and PC update*: =ALUSrc = 0=, =Branch = 1=, =ALUOp = 01= -> =0110= (sub). ALU computes =200 - 200 = 0=, setting =Zero = 1=. =PCSrc = Branch AND Zero = 1 AND 1 = 1=, so next =PC = 1012=.
+
+** Unconditional jump: j target
+
+- *Control and target*: Main Control asserts =Jump = 1= and zeroes =RegWrite=, =MemRead=, =MemWrite=, and =Branch= (all other signals are =X=). Jump mux selects =(PC + 4)[31:28] : (Instr[25:0] << 2)= regardless of =PCSrc=.
+
+* The 9-signal main control and ALU control tables
+
+Memorize both tables verbatim. Main Control depends only on =Instr[31:26]=.
+
+| Instr  | Opcode   | RegDst | ALUSrc | MemtoReg | RegWrite | MemRead | MemWrite | Branch | Jump | ALUOp[1:0] |
+|--------+----------+--------+--------+----------+----------+---------+----------+--------+------+------------|
+| R-type | =000000= | 1      | 0      | 0        | 1        | 0       | 0        | 0      | 0    | =10=       |
+| =lw=   | =100011= | 0      | 1      | 1        | 1        | 1       | 0        | 0      | 0    | =00=       |
+| =sw=   | =101011= | X      | 1      | X        | 0        | 0       | 1        | 0      | 0    | =00=       |
+| =beq=  | =000100= | X      | 0      | X        | 0        | 0       | 0        | 1      | 0    | =01=       |
+| =j=    | =000010= | X      | X      | X        | 0        | 0       | 0        | 0      | 1    | =XX=       |
+
+- *Why =X= (don't-care) is valid*: whenever =RegWrite = 0= (=sw=, =beq=, =j=), the Register File ignores its Write Register and Write Data ports, so =RegDst= and =MemtoReg= are =X=. For =j=, =Jump = 1= overrides the Branch mux and all writes are disabled, making =ALUSrc= and =ALUOp= also =X=. Never set =RegWrite=, =MemRead=, =MemWrite=, =Branch=, or =Jump= to =X=.
+- *Why two-level control is smaller and faster*: splitting 12 input bits (=opcode= plus =funct=) into Main Control (6 inputs) and ALU Control (2-bit =ALUOp= plus 6-bit =funct=) shrinks PLA gate count dramatically and lets Main Control run in parallel with Register File read.
+
+| Instruction | ALUOp[1:0] | funct (Instr[5:0]) | Desired ALU action | ALU Operation[3:0] |
+|-------------+------------+--------------------+--------------------+--------------------|
+| =lw= / =sw= | =00=       | =XXXXXX=           | Add (base + off)   | =0010=             |
+| =beq=       | =01=       | =XXXXXX=           | Subtract (compare) | =0110=             |
+| =add=       | =10=       | =100000=           | Add                | =0010=             |
+| =sub=       | =10=       | =100010=           | Subtract           | =0110=             |
+| =and=       | =10=       | =100100=           | Bitwise AND        | =0000=             |
+| =or=        | =10=       | =100101=           | Bitwise OR         | =0001=             |
+| =nor=       | =10=       | =100111=           | Bitwise NOR        | =1100=             |
+| =slt=       | =10=       | =101010=           | Set on less than   | =0111=             |
+
+* Extending the single-cycle datapath
+
+A classic ELEC2350 final exam problem asks you to add a new MIPS instruction to the 9-instruction datapath with minimal hardware changes. Analyze both the new datapath wiring and the control table row for each of the four canonical extensions.
+
+| New instr | Opcode / funct         | New datapath hardware required                                              | Key control values                                           |
+|-----------+------------------------+-----------------------------------------------------------------------------+--------------------------------------------------------------|
+| =addi=    | =001000=               | None (zero new datapath hardware)                                           | =RegDst=0=, =ALUSrc=1=, =MemtoReg=0=, =RegWrite=1=, =ALUOp=00= |
+| =bne=     | =000101=               | Add =Bne= signal, inverter on =Zero=, AND + OR gate for =PCSrc=             | =ALUSrc=0=, =Branch=0=, =Bne=1=, =ALUOp=01=, =RegWrite=0=    |
+| =jal=     | =000011=               | Widen =RegDst= mux (input =10= = =31=) and =MemtoReg= mux (input =10= = =PC+4=) | =RegDst=10=, =MemtoReg=10=, =RegWrite=1=, =Jump=1=           |
+| =jr=      | =000000= / =001000=    | Add 2:1 =JumpReg= mux before =PC= routing =RD1= (=$ra=) into =PC=           | =JumpReg=1=, =RegWrite=0=, =MemRead=0=, =MemWrite=0=         |
+
+- *Adding =addi=*: every wire already exists. Sign-Extend feeds =ALUSrc = 1=, =ALUOp = 00= performs addition, =MemtoReg = 0= routes the ALU result to Write Data, and =RegDst = 0= selects =rt=. Only Main Control gains one row.
+- *Adding =bne=*: keep =ALUOp = 01= (subtract) so =Zero = 0= whenever =rs != rt=. Replace the single branch AND gate with =PCSrc = (Branch AND Zero) OR (Bne AND ~Zero)=.
+- *Adding =jal=*: =jal= must both jump to the 26-bit target and save =PC + 4= into register =31= (=$ra=). Expand =RegDst= to 2 bits so =10= selects hardwired constant =31=, expand =MemtoReg= to 2 bits so =10= selects =PC + 4=, and assert =RegWrite = 1= and =Jump = 1=.
+- *Adding =jr=*: =jr $ra= is an R-type instruction (=opcode = 000000=, =funct = 001000=). Decode =JumpReg = 1= from =opcode= and =funct= (inside ALU Control or a dedicated decoder), place a 2:1 mux after the Jump mux to steer =RD1= into =PC=, and gate =RegWrite= to =0= so =jr= never writes to the Register File.
+
+* Critical path, DrMIPS latencies, and HW2 Q3 timestamps
+
+The single-cycle clock period =T_clk= must accommodate the longest combinational path across all instructions.
+
+** DrMIPS exact component latency breakdown
+
+Using the DrMIPS component delays from Lab 3 (=IMem = 300=, =RegBank = 100=, =ALU = 100=, =DMem = 400=, =Add = 50=, =Control = 50=, =ALUControl = 50=, =Mux = 15=), compute the exact critical path of each instruction class:
+
+| Instruction | Critical path components (in series)                                  | Total delay |
+|-------------+-----------------------------------------------------------------------+-------------|
+| =lw=        | =IMem(300) + RegBank(100) + ALU(100) + DMem(400) + Mux(15) + RegBank(100)= | =1015=      |
+| =sw=        | =IMem(300) + RegBank(100) + ALU(100) + DMem(400)=                     | =900=       |
+| R-type      | =IMem(300) + RegBank(100) + Mux(15) + ALU(100) + Mux(15) + RegBank(100)= | =630=       |
+| =beq=       | =IMem(300) + RegBank(100) + Mux(15) + ALU(100) + Mux(15) + Mux(15)=   | =545=       |
+| =j=         | =IMem(300) + Control(50) + Mux(15)=                                   | =365=       |
+
+Notice why =ALUSrc Mux= (=15=) adds to R-type and =beq= (where =RD2= leaves =RegBank= at =400= and passes through =ALUSrc Mux= to reach =415=), whereas on =lw= and =sw= the immediate passes through =ALUSrc Mux= after =Control= (=300 + 50 + 15 = 365=), arriving before =RegBank= read finishes at =400=. Similarly, =Control(50) + ALUControl(50) = 100= finishes in parallel with =RegBank(100)=. Because =lw= traverses both =ALU= and =DMem= plus write-back (=1015=), =lw= strictly sets =T_clk= while =j= (=365=) sits idle for almost two-thirds of every cycle.
+
+** HW2 Q3 complete timestamp walkthrough
+
+In a single-cycle processor with clock period =T = 250 ps= starting at =PC = 0x04003008= (Instruction 1), 1-based instruction =k= runs during the half-open interval =[(k - 1) x T, k x T)=. For any non-boundary timestamp =t=, the executing instruction index is =ceil(t / T)=, and in straight-line execution its address is =0x04003008 + (k - 1) x 4=.
+
+| Timestamp =t= | Calculation           | Active instruction | Active time window | Straight-line =PC= |
+|---------------+-----------------------+--------------------+--------------------+--------------------|
+| =530 ps=      | =ceil(530 / 250) = 3= | Instruction 3      | =[500, 750) ps=    | =0x04003010=       |
+| =1780 ps=     | =ceil(1780 / 250) = 8= | Instruction 8      | =[1750, 2000) ps=  | =0x04003024=       |
+| =3270 ps=     | =ceil(3270 / 250) = 14= | Instruction 14   | =[3250, 3500) ps=  | =0x0400303C=       |
+
+When HW2 Q3 traces a shift instruction such as =sll $rd, $rt, shamt= on the single-cycle datapath, note its R-type encoding: =opcode = 000000=, =rs = 00000= (unused), =rt = source register=, =rd = destination register=, =shamt = Instr[10:6]=, and =funct = 000000=. Main Control outputs the standard R-type row (=RegDst = 1=, =ALUSrc = 0=, =MemtoReg = 0=, =RegWrite = 1=, =ALUOp = 10=), while the ALU takes =RD2= (=rt=) and the 5-bit =shamt= field rather than =RD1=.
+
+* Systematic stuck-at fault analysis (HW2 Q1)
+
+When one control or status wire is stuck at =0= or =1=, test every row of the 9-instruction subset against three checks: does the row disagree with the stuck value, is that entry a non-=X= signal, and does the mismatch corrupt registers, memory, or =PC=?
+
+| Fault          | Instructions broken | Instructions unaffected         | Mechanism of failure                                             |
+|----------------+---------------------+---------------------------------+------------------------------------------------------------------|
+| =RegDst = 1=   | =lw=                | R-type, =sw=, =beq=, =j=        | =lw= writes to =rd= (=Instr[15:11]=, part of imm) instead of =rt= |
+| =Zero = 1=     | Not-taken =beq=     | Taken =beq=, R, =lw=, =sw=, =j= | =PCSrc = Branch AND 1 = Branch=, forcing every =beq= taken       |
+| =RegWrite = 1= | =sw=, =beq=, =j=    | R-type, =lw=                    | Non-writing instructions clobber the register chosen by =RegDst= |
+| =ALUSrc = 1=   | R-type, =beq=       | =lw=, =sw=, =j=                 | ALU input B uses =SignExt(imm16)= instead of =RD2= (=rt=)        |
+| =MemtoReg = 0= | =lw=                | R-type, =sw=, =beq=, =j=        | =lw= writes effective address (ALU out) into =rt= instead of data |
+| =MemWrite = 0= | =sw=                | R-type, =lw=, =beq=, =j=        | DMem never latches Write Data, turning every =sw= into a no-op   |
+
+Two details earn full credit on HW2 Q1:
+
+- For =Zero = 1=, distinguish *not-taken* =beq= (broken) from *taken* =beq= (still jumps to the right target). Non-branch instructions have =Branch = 0=, so =0 AND 1 = 0= keeps =PCSrc = 0=.
+- For =RegWrite = 1=, =sw=, =beq=, and =j= still perform their memory write or PC update, *and* they silently overwrite a register on every execution, corrupting program state.
+
+* Stepping through all five instruction classes
+
+The program below executes =lw=, =add=, =sw=, =beq=, and =j= in sequence on =.data= words =100= and =200=. Step through each instruction and predict its 9-signal Main Control row and 4-bit =ALUCtrl= code before checking the tables above.
+
+#+NAME: single-cycle-tour
+#+BEGIN_SRC mips
+.data
+vals: .word 100, 200, 0
+
+.text
+main:
+    la   $s0, vals            # base address of vals[]
+    lw   $s1, 0($s0)          # lw:  $s1 = 100   (RegDst=0 ALUSrc=1 MemtoReg=1 RegWrite=1 MemRead=1 ALUOp=00)
+    lw   $s2, 4($s0)          # lw:  $s2 = 200
+    add  $t0, $s1, $s2        # R:   $t0 = 300   (RegDst=1 ALUSrc=0 MemtoReg=0 RegWrite=1 ALUOp=10)
+    sw   $t0, 8($s0)          # sw:  vals[2]=300 (ALUSrc=1 MemWrite=1 ALUOp=00)
+    lw   $t1, 8($s0)          # lw:  $t1 = 300
+    beq  $t0, $t1, matched    # beq: taken       (ALUSrc=0 Branch=1 ALUOp=01, Zero=1 -> PCSrc=1)
+    addi $t1, $zero, -1       # skipped
+
+matched:
+    j    finish               # j:   uncond jump (Jump=1, all writes=0)
+    addi $t1, $zero, -2       # skipped
+
+finish:
+    add  $a0, $t1, $zero
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+
+    li   $v0, 10
+    syscall
+#+END_SRC
+
+#+RESULTS:
+: 300
+
+* Drill
+
+- Give the exact 9-signal Main Control row and 4-bit =ALUCtrl= for =sw $t0, 1000($s1)=. Answer: =RegDst=X=, =ALUSrc=1=, =MemtoReg=X=, =RegWrite=0=, =MemRead=0=, =MemWrite=1=, =Branch=0=, =Jump=0=, =ALUOp=00=, =ALUCtrl=0010=.
+- Using DrMIPS latencies (=IMem=300=, =RegBank=100=, =ALU=100=, =DMem=400=, =Control=50=, =Mux=15=), what is the ratio of =lw= delay to =j= delay? Answer: =1015 / 365 = 2.78= (=j= wastes 64 percent of the clock period waiting for =lw='s =T_clk=).
+- With =T_clk = 250 ps= and start =PC = 0x04003008=, which 1-based instruction executes at =t = 3270 ps=, and what is its straight-line =PC=? Answer: =ceil(3270 / 250) = 14= (Instruction 14), at =0x04003008 + 13 x 4 = 0x0400303C=.
+- What new datapath hardware is required to support =addi= on the 9-instruction single-cycle processor? Answer: none; =addi= reuses =RegDst=0=, =ALUSrc=1=, =MemtoReg=0=, =RegWrite=1=, and =ALUOp=00= via one new Main Control row.
+- Why must =jr= force =RegWrite = 0= even though its opcode is =000000=? Answer: =opcode = 000000= normally asserts =RegWrite = 1= for R-type ALU ops; without gating =RegWrite = 0= on =funct = 001000=, =jr= would attempt a spurious register write.
+- Which instructions fail if =Branch= is stuck at =0=? Answer: taken =beq= fails (always falls through to =PC + 4=); not-taken =beq= and all other instructions remain unaffected.
+- Suppose =beq $t0, $t1, L1= sits at =PC = 0x00400020= with signed offset =-4=. What is the branch target when =$t0 == $t1=? Answer: =(0x00400020 + 4) + (-4 x 4) = 0x00400024 - 16 = 0x00400014=.
+
+* Common traps
+
+- Computing branch target from =PC= instead of =PC + 4=: the Branch Adder always adds =SignExt(imm16) << 2= to =PC + 4=.
+- Marking =RegWrite=, =MemRead=, =MemWrite=, =Branch=, or =Jump= as =X=: write enables and PC-mux controls must be =0= when inactive so no state is corrupted.
+- Assuming =ALUSrc = 1= breaks =lw= or =sw=: loads and stores already require =ALUSrc = 1=; the fault breaks R-type and =beq=.
+- Forgetting that =RegWrite = 1= breaks =sw=, =beq=, and =j=: their primary action completes, yet they overwrite a register on every cycle.
+- Adding unnecessary hardware for =addi=: =addi= needs zero datapath changes, only a Main Control row.
+- Confusing 2-bit =ALUOp= (Main Control output) with 4-bit =ALU Operation= (ALU Control output): =lw=/=sw= use =ALUOp = 00= -> =0010=; =beq= uses =ALUOp = 01= -> =0110=.
+- Forgetting that =sll= leaves =rs = 0= and reads its shift count from =Instr[10:6]= (=shamt=) rather than =RD1=.
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026):
+- Lecture 6 (L6-single-cycle.md): 9-instruction subset, datapath units, Main Control (p61-62), ALU Control (p60), datapath extensions
+- Tutorial 7 & Tutorial 8: Single-cycle tracing, control derivation, jal/jr/bne/addi extensions, stuck-at faults
+- Lab 3: DrMIPS component latencies, single-cycle datapath simulation, control truth table verification
+- Homework 2 (homework.md): Q1 (stuck-at fault analysis) and Q3 (single-cycle timing, timestamps, sll tracing)
+- Patterson & Hennessy, Computer Organization and Design (MIPS Edition), Chapter 4 (Sections 4.1-4.4)
+#+END_SRC
