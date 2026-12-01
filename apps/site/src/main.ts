@@ -2,6 +2,7 @@
 // machine panel, and theme. This file supplies the pages and the kernels.
 import { mountSite } from '@didact/core';
 import type { PageSpec } from '@didact/core';
+import { asm64Kernel } from '@didact/kernel-asm64';
 import { cKernel } from '@didact/kernel-c';
 import { mipsKernel } from '@didact/kernel-mips';
 // Pre-rendered prose math and static diagrams; compiled from the org pages
@@ -59,7 +60,7 @@ if (!root) throw new Error('apps/site: #root not found');
 
 mountSite({
   root,
-  kernels: [mipsKernel, cKernel],
+  kernels: [asm64Kernel, mipsKernel, cKernel],
   pages,
   brand: 'ELEC2350',
   // the lesson list is the primary way around the site

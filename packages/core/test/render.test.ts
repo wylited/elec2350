@@ -214,6 +214,18 @@ describe('renderDocument: links', () => {
     expect(root.querySelector('a')).toBeNull();
     expect(root.querySelectorAll("[data-test='link-broken']")).toHaveLength(1);
   });
+
+  it('falls back to the target text when a link has an empty description [[target][]]', () => {
+    const { root } = renderDocument(
+      parseOrg('See [[file:other.org][]] and [[*Local][]].'),
+      () => true,
+      { resolveLink: resolve },
+    );
+    const anchors = [...root.querySelectorAll('a.lw-link')];
+    expect(anchors.map((a) => a.textContent)).toEqual(['other.org', '*Local']);
+    expect(anchors.map((a) => a.getAttribute('href')))
+      .toEqual(['#/other-page', '#/this-page/local']);
+  });
 });
 
 describe('renderDocument: folds', () => {
@@ -294,5 +306,38 @@ describe('renderDocument: folds', () => {
     expect(body.querySelector('figure.lw-diagram svg#fold-diagram')).not.toBeNull();
     const caption = body.querySelector('figcaption.lw-caption')!;
     expect(caption.querySelector('svg#fold-math')).not.toBeNull();
+  });
+
+  it('keeps operators and assignments inside =code= spans', () => {
+    const src = 'Return =a == b= when =nums = [1, 2]= and =f(x=[])= or =y += 1=.\n';
+    const { root } = renderDocument(parseOrg(src), () => false);
+
+    expect([...root.querySelectorAll('code.lw-inline')].map((c) => c.textContent))
+      .toEqual(['a == b', 'nums = [1, 2]', 'f(x=[])', 'y += 1']);
+    expect(root.textContent).toBe(
+      'Return a == b when nums = [1, 2] and f(x=[]) or y += 1.',
+    );
+  });
+
+  it('keeps Typst code runs inside the MathML tree', () => {
+    const mathml =
+      '<math><mo>|</mo><code data-lang="typc">text</code>' +
+      '<mo>|</mo><mo>≤</mo><msup><mn>10</mn><mn>5</mn></msup></math>';
+    const typst = {
+      math: 'mathml' as const,
+      artifacts: {
+        math: { [mathKey('x', false)]: { mathml, svg: '<svg id="fallback"></svg>' } },
+        diagrams: {},
+        mathCss: '',
+      },
+    };
+    const { root } = renderDocument(parseOrg('bound $x$ here\n'), () => false, { typst });
+
+    const wrapper = root.querySelector('.lw-math')!;
+    const math = wrapper.querySelector('math')!;
+    // HTML parsing would pop <code> out of <math> and split the formula.
+    expect(wrapper.children).toHaveLength(1);
+    expect(math.querySelector('mtext')!.textContent).toBe('text');
+    expect(math.querySelector('msup')!.parentElement).toBe(math);
   });
 });

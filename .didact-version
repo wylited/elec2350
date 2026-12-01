@@ -1,0 +1,10 @@
+{
+  "sha": "8b45dd675b5ffb01a17f1efddd1bac835b721199",
+  "ref": "main",
+  "packages": [
+    "core",
+    "kernel-asm64",
+    "kernel-c",
+    "kernel-mips"
+  ]
+}
