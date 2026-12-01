@@ -55,11 +55,12 @@ full syllabus mapping.
 ## Layout
 
 ```
-apps/site/            index.html, 14 ELEC2350 .org pages, kernel registration
-packages/core/        org parser, block runtime, panel host, theme
-packages/kernel-mips/ pure-TypeScript MIPS32 assembler + simulator kernel
-packages/kernel-c/    WebAssembly clang/LLVM C kernel
-scripts/              vendored engine asset sync
+apps/site/             index.html, 14 ELEC2350 .org pages, typst pipeline, kernels
+packages/core/         org parser, block editor/runtime, site chrome, theme (from didact)
+packages/kernel-asm64/ x86-64 Unicorn/Keystone/Capstone kernel
+packages/kernel-c/     WebAssembly clang/LLVM C kernel
+packages/kernel-mips/  pure-TypeScript MIPS32 assembler + simulator kernel
+scripts/               vendored engine assets + didact framework sync
 ```
 
 ## Build & Checks
