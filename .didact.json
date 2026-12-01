@@ -1,0 +1,9 @@
+{
+  "source": "../didact",
+  "ref": "main",
+  "packages": ["core", "kernel-asm64", "kernel-c", "kernel-mips"],
+  "exclude": ["test", "lesson", "dist", "node_modules"],
+  "files": [
+    { "from": "scripts/sync-downstream.mjs", "to": "scripts/sync-didact.mjs" }
+  ]
+}

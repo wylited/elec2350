@@ -12,6 +12,8 @@
     "typecheck": "pnpm --dir apps/site exec tsc --noEmit && pnpm --dir apps/site exec tsc -p tsconfig.typst.json",
     "typst:check": "node apps/site/typst/cli.ts apps/site/src/pages",
     "test": "vitest run",
+    "didact:sync": "node scripts/sync-didact.mjs",
+    "didact:check": "node scripts/sync-didact.mjs --check",
     "lint": "eslint ."
   },
   "devDependencies": {
