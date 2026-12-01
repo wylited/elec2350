@@ -30,6 +30,7 @@
 
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -176,11 +177,15 @@ function stageTree(stageDir, commit) {
   for (const name of packages) {
     const prefix = `packages/${name}`;
     const files = String(
-      git(['ls-tree', '-r', '--name-only', commit, '--', prefix], 'utf8'),
-    ).split('\n').filter(Boolean);
+      git(['ls-tree', '-r', commit, '--', prefix], 'utf8'),
+    ).split('\n').filter(Boolean).map((line) => {
+      const tab = line.indexOf('\t');
+      const mode = line.slice(0, tab).split(' ')[0];
+      return { full: line.slice(tab + 1), mode };
+    });
     if (files.length === 0) fail(`didact ${commit} has no ${prefix}`);
 
-    for (const full of files) {
+    for (const { full, mode } of files) {
       const rel = full.slice(prefix.length + 1);
       const top = rel.split('/')[0];
       if (top === undefined || exclude.has(top)) continue;
@@ -188,6 +193,7 @@ function stageTree(stageDir, commit) {
       const dest = resolve(stageDir, 'packages', name, ...rel.split('/'));
       mkdirSync(dirname(dest), { recursive: true });
       writeFileSync(dest, body);
+      chmodSync(dest, mode === '100755' ? 0o755 : 0o644);
     }
   }
 
@@ -196,14 +202,18 @@ function stageTree(stageDir, commit) {
       fail('config.files entries need { from, to }');
     }
     let body;
+    let mode = '100644';
     try {
       body = git(['show', `${commit}:${mapping.from}`]);
+      const entry = String(git(['ls-tree', commit, '--', mapping.from], 'utf8')).trim();
+      mode = entry.slice(0, entry.indexOf(' '));
     } catch {
       fail(`didact ${commit} has no ${mapping.from}`);
     }
     const dest = resolve(stageDir, 'files', ...mapping.to.split('/'));
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, body);
+    chmodSync(dest, mode === '100755' ? 0o755 : 0o644);
   }
 
   return {
@@ -271,6 +281,7 @@ function compareEntry(a, b, label, drift) {
     for (const entry of ae) compareEntry(resolve(a, entry), resolve(b, entry), `${label}/${entry}`, drift);
     return;
   }
+  if ((sa.mode & 0o111) !== (sb.mode & 0o111)) drift.push(`${label} mode differs`);
   if (!readFileSync(a).equals(readFileSync(b))) drift.push(`${label} differs`);
 }
 
@@ -301,6 +312,7 @@ function applyTree(staged) {
     const dest = resolve(root, file.to);
     mkdirSync(dirname(dest), { recursive: true });
     cpSync(file.staged, dest);
+    chmodSync(dest, statSync(file.staged).mode & 0o777);
     written += 1;
   }
 
