@@ -5,13 +5,112 @@ ELEC2350 (Introduction to Computer Organization and Design, HKUST, Fall 2026, Pr
 
 This opening guide gives you the full course map, the L1 architectural foundations, a side-by-side reference between this site's live MIPS32 kernel and HKUST's DrMIPS lab simulator, three runnable assembly tours, and the marking rules that protect partial credit on the December 18 final exam.
 
+* What actually matters
+
+- Every MIPS instruction is a fixed 32-bit word whose bit fields wire directly into hardware—nailing two's complement and IEEE 754 in [[number-systems-and-twos-complement]] and [[multiply-divide-and-ieee754]] pays off immediately when encoding instructions in [[machine-code-and-addressing]].
+- Performance equations and datapath diagrams are two views of the same clock: use $"CPU Time" = "IC" times "CPI" times T_"clk"$ and Amdahl's Law in [[performance-and-amdahl]] to see why [[multicycle-and-pipelining]] and [[pipeline-hazards-and-forwarding]] trade clock period, CPI, and stall cycles.
+- ELEC2350 exams repeat five problem shapes—conversion, encoding, assembly/stack tracing ([[mips-isa-and-arithmetic]], [[procedures-and-the-stack]]), datapath/fault analysis ([[single-cycle-datapath-and-control]]), and cache/performance math ([[memory-hierarchy-and-finals-gym]])—so always write the governing bit-field split or equation first.
+
+#+CAPTION: The five-act causal chain of ELEC2350: each layer constrains the hardware and math of the next.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let mint-bg = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream-bg = rgb("#FAF6F2")
+#let red-acc = rgb("#C2553F")
+#let red-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+
+#diagram(
+  spacing: (0pt, 24pt),
+  node-corner-radius: 5pt,
+  edge-stroke: 0.9pt + muted,
+  node(
+    (0, 0),
+    align(center)[
+      #text(fill: teal, weight: "bold")[Act 1] \
+      *Bits & IEEE 754* \
+      #text(size: 8pt, fill: muted)[2's comp, overflow, FP]
+    ],
+    width: 300pt,
+    inset: 7pt,
+    fill: teal-bg,
+    stroke: 0.9pt + teal,
+    name: <a1>,
+  ),
+  node(
+    (0, 1),
+    align(center)[
+      #text(fill: teal, weight: "bold")[Act 2] \
+      *MIPS ISA & Stack* \
+      #text(size: 8pt, fill: muted)[Encodings, #text("$sp", font: mono), #text("$ra", font: mono)]
+    ],
+    width: 300pt,
+    inset: 7pt,
+    fill: teal-bg,
+    stroke: 0.9pt + teal,
+    name: <a2>,
+  ),
+  node(
+    (0, 2),
+    align(center)[
+      #text(fill: brown, weight: "bold")[Act 3] \
+      *Perf & Amdahl* \
+      #text(size: 8pt, fill: muted)[CPU time, CPI, speedup]
+    ],
+    width: 300pt,
+    inset: 7pt,
+    fill: cream-bg,
+    stroke: 0.9pt + brown,
+    name: <a3>,
+  ),
+  node(
+    (0, 3),
+    align(center)[
+      #text(fill: teal, weight: "bold")[Act 4] \
+      *Datapath & Pipeline* \
+      #text(size: 8pt, fill: muted)[Single-cycle, 5 stages]
+    ],
+    width: 300pt,
+    inset: 7pt,
+    fill: mint-bg,
+    stroke: 0.9pt + teal,
+    name: <a4>,
+  ),
+  node(
+    (0, 4),
+    align(center)[
+      #text(fill: red-acc, weight: "bold")[Act 5] \
+      *Caches & Finals* \
+      #text(size: 8pt, fill: muted)[Tag/Idx/Off, AMAT]
+    ],
+    width: 300pt,
+    inset: 7pt,
+    fill: red-bg,
+    stroke: 0.9pt + red-acc,
+    name: <a5>,
+  ),
+  edge(<a1>, <a2>, "->", [#text(size: 8pt, fill: muted)[data]], label-sep: 6pt, label-side: right, stroke: 0.9pt + teal),
+  edge(<a2>, <a3>, "->", [#text(size: 8pt, fill: muted)[IC]], label-sep: 6pt, label-side: right, stroke: 0.9pt + brown),
+  edge(<a3>, <a4>, "->", [#text(size: 8pt, fill: muted)[$T_"clk"$]], label-sep: 6pt, label-side: right, stroke: 0.9pt + teal),
+  edge(<a4>, <a5>, "->", [#text(size: 8pt, fill: muted)[MEM]], label-sep: 6pt, label-side: right, stroke: 0.9pt + red-acc),
+)
+#+END_SRC
+
 * The five-act arc and curriculum map
 
 The semester progresses through five acts. Each act locks in the interface or constraint that the next act implements or optimizes.
 
 - *Act 1, Representation:* how fixed-width bit strings encode unsigned integers, signed two's complement integers, ASCII text, and IEEE 754 single-precision floating-point values, plus how integer and floating-point arithmetic detect overflow.
 - *Act 2, ISA Contract:* how MIPS32 exposes 32 registers, byte-addressed memory, alignment, endianness, branches, loops, 32-bit R/I/J machine encodings, and procedure stack frames.
-- *Act 3, Performance:* how the Iron Law (~CPU Time = IC * CPI * T_clk~), weighted average CPI, Amdahl's Law, benchmark means, and the Power Wall quantify hardware trade-offs.
+- *Act 3, Performance:* how the Iron Law ($"CPU" "Time" = "IC" times "CPI" times T_"clk"$), weighted average CPI, Amdahl's Law, benchmark means, and the Power Wall quantify hardware trade-offs.
 - *Act 4, Processor Implementation:* how combinational gates, sequential state elements, single-cycle control and fault analysis, multi-cycle execution, and a 5-stage pipeline with forwarding and stalls execute MIPS32 instructions in hardware.
 - *Act 5, Memory Hierarchy:* how spatial and temporal locality allow small on-die SRAM caches to serve most accesses, how tag/index/offset bits map addresses, and how miss penalties set AMAT (average memory access time).
 
@@ -74,35 +173,117 @@ Consider the 32-bit word =0x01095021=. When the processor fetches that word via 
 
 The left column shows the seven abstraction layers with the ISA contract dividing software from hardware. The right column shows the repeating hardware loop that executes every stored instruction.
 
-#+NAME: stack-and-loop
-#+BEGIN_SRC diagram
-  ABSTRACTION STACK                       FETCH-DECODE-EXECUTE LOOP
-  +----------------------------+          +----------------------------+
-  | Application (C / Python)   |          | 1. FETCH                   |
-  +-------------+--------------+          |    IR <- Mem[PC]           |
-                v                         |    PC <- PC + 4            |
-  +----------------------------+          +-------------+--------------+
-  | Compiler (C -> MIPS asm)   |                        v
-  +-------------+--------------+          +----------------------------+
-                v                         | 2. DECODE                  |
-  +----------------------------+          |    Read opcode & registers |
-  | Assembler (asm -> 32-bit)  |          |    Generate control signals|
-  +-------------+--------------+          +-------------+--------------+
-                v                                       v
-  ==== ISA CONTRACT (MIPS32) ===          +----------------------------+
-                v                         | 3. EXECUTE / MEM / WB      |
-  +----------------------------+          |    ALU op, branch, or      |
-  | Microarchitecture          |          |    load/store; write reg   |
-  | (Datapath, Pipeline, Cache)|          +-------------+--------------+
-  +-------------+--------------+                        |
-                v                                       |
-  +----------------------------+                        |
-  | Digital Logic (Gates, FSM) |          +-------------+--------------+
-  +-------------+--------------+          | Repeat with updated PC     |
-                v                         +----------------------------+
-  +----------------------------+
-  | Transistors (0 V / 1.8 V)  |
-  +----------------------------+
+#+CAPTION: The 7-layer computer abstraction stack anchored by the MIPS32 ISA contract (left) and the 3-stage Fetch-Decode-Execute instruction cycle (right).
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let mono = "DejaVu Sans Mono"
+
+#let stack-diag = diagram(
+  spacing: (10pt, 13pt),
+  edge-stroke: 1pt + gray-stroke,
+  node-corner-radius: 4pt,
+  node-inset: 6pt,
+
+  node((0, 0), [*Application* #text(size: 8pt, fill: luma(90))[(C, Python, Apps)]], width: 190pt, fill: teal-soft, stroke: 1pt + teal, name: <l1>),
+  node((0, 1), [*Compiler* #text(size: 8pt, fill: luma(90))[(C #sym.arrow.r MIPS asm)]], width: 190pt, fill: teal-soft, stroke: 1pt + teal, name: <l2>),
+  node((0, 2), [*Assembler* #text(size: 8pt, fill: luma(90))[(asm #sym.arrow.r machine code)]], width: 190pt, fill: teal-soft, stroke: 1pt + teal, name: <l3>),
+  node((0, 3), text(fill: white)[*ISA Contract (MIPS32)*], width: 202pt, fill: coral, stroke: 1.5pt + rgb("#9E3F2C"), inset: 6pt, name: <l4>),
+  node((0, 4), [*Microarchitecture* #text(size: 8pt, fill: luma(90))[(Datapath & Control)]], width: 190pt, fill: brown-soft, stroke: 1pt + brown, name: <l5>),
+  node((0, 5), [*Digital Logic* #text(size: 8pt, fill: luma(90))[(Gates, ALU, Registers)]], width: 190pt, fill: brown-soft, stroke: 1pt + brown, name: <l6>),
+  node((0, 6), [*Transistors* #text(size: 8pt, fill: luma(90))[(CMOS Switches)]], width: 190pt, fill: brown-soft, stroke: 1pt + brown, name: <l7>),
+
+  edge(<l1>, <l2>, "->"),
+  edge(<l2>, <l3>, "->"),
+  edge(<l3>, <l4>, "->", stroke: 1.1pt + coral),
+  edge(<l4>, <l5>, "->", stroke: 1.1pt + coral),
+  edge(<l5>, <l6>, "->"),
+  edge(<l6>, <l7>, "->"),
+)
+
+#let loop-diag = diagram(
+  spacing: (16pt, 40pt),
+  edge-stroke: 1.1pt + gray-stroke,
+  node-corner-radius: 5pt,
+  node-inset: 7pt,
+
+  node(
+    (0, 0),
+    align(left, stack(
+      spacing: 3pt,
+      text(weight: "bold", fill: teal)[1. Fetch],
+      text(size: 8pt)[#text(font: mono)[IR] #sym.arrow.l #text(font: mono)[Mem[PC]], #text(font: mono)[PC] #sym.arrow.l #text(font: mono)[PC + 4]],
+    )),
+    width: 184pt,
+    inset: 12pt,
+    fill: teal-soft,
+    stroke: 1.1pt + teal,
+    name: <fetch>,
+  ),
+  node(
+    (0, 1),
+    align(left, stack(
+      spacing: 3pt,
+      text(weight: "bold", fill: brown)[2. Decode],
+      text(size: 8pt)[Read opcode & regs, Control],
+    )),
+    width: 184pt,
+    inset: 12pt,
+    fill: brown-soft,
+    stroke: 1.1pt + brown,
+    name: <decode>,
+  ),
+  node(
+    (0, 2),
+    align(left, stack(
+      spacing: 3pt,
+      text(weight: "bold", fill: coral)[3. Execute / MEM / WB],
+      text(size: 8pt)[ALU, load/store, writeback],
+    )),
+    width: 184pt,
+    inset: 12pt,
+    fill: coral-soft,
+    stroke: 1.1pt + coral,
+    name: <exec>,
+  ),
+
+  edge(<fetch>, <decode>, "->"),
+  edge(<decode>, <exec>, "->"),
+  edge(
+    <exec>, (1, 2), (1, 0), <fetch>, "->",
+    stroke: 1.2pt + teal,
+    corner-radius: 8pt,
+    label: text(size: 8pt, weight: "semibold", fill: teal)[Next #linebreak() cycle],
+    label-pos: 0.5,
+    label-side: right,
+  ),
+)
+
+#grid(
+  columns: (auto, auto),
+  column-gutter: 24pt,
+  align: center + top,
+  stack(
+    spacing: 8pt,
+    text(size: 9pt, weight: "bold", fill: luma(45))[Abstraction Stack],
+    stack-diag,
+  ),
+  stack(
+    spacing: 8pt,
+    text(size: 9pt, weight: "bold", fill: luma(45))[Fetch-Decode-Execute Loop],
+    loop-diag,
+  ),
+)
 #+END_SRC
 
 * Inside a modern digital computer
@@ -126,7 +307,11 @@ The *power supply* sits outside these five architectural boxes. It delivers elec
 - *Intel Core i7-5960X:* 2.6 billion transistors on a 17.6 by 20.2 mm^2 die.
 - *Apple A13:* 8.5 billion transistors on a 98 mm^2 die built on a 7 nm process.
 
-For thirty years, shrinking transistors let architects raise clock frequencies generation after generation. Around the mid-2000s, single-core frequency scaling hit the *Power Wall*: dynamic switching power scales with capacitive load, supply voltage squared, and clock frequency (~P = C * V^2 * f~). Once supply voltage could no longer fall without severe leakage current, raising frequency caused heat density to exceed air-cooling limits.
+For thirty years, shrinking transistors let architects raise clock frequencies generation after generation. Around the mid-2000s, single-core frequency scaling hit the *Power Wall*: dynamic switching power scales with capacitive load, supply voltage squared, and clock frequency:
+
+$$ P_"dynamic" = C dot V^2 dot f $$
+
+Once supply voltage could no longer fall without severe leakage current, raising frequency caused heat density to exceed air-cooling limits.
 
 Architects bypassed the Power Wall through *parallelism* at two levels:
 
@@ -137,18 +322,37 @@ Architects bypassed the Power Wall through *parallelism* at two levels:
 
 No single memory technology is simultaneously single-cycle fast, gigabytes large, and inexpensive per byte. Computers therefore arrange storage into a four-tier *memory hierarchy pyramid*:
 
-#+NAME: memory-pyramid
-#+BEGIN_SRC diagram
-                     /\
-                    /  \          Registers   (~1 cycle, 32 x 32 bits)
-                   /----\
-                  / SRAM \        L1/L2 Cache (on CPU die, ~1-10 cycles)
-                 /--------\
-                /   DRAM   \      Main Memory (off-die, ~50-200 cycles)
-               /------------\
-              /  SSD / HDD   \    Secondary   (non-volatile, ms-us range)
-             /----------------\
-  Faster, smaller, costlier/byte  <------>  Slower, larger, cheaper/byte
+#+CAPTION: The four-tier memory hierarchy balancing latency, capacity, and cost per byte
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 9.5pt)
+#let tier(w, fill, stroke, name, detail) = align(center)[
+  #box(
+    width: w,
+    inset: (x: 8pt, y: 6pt),
+    radius: 3pt,
+    fill: fill,
+    stroke: 0.9pt + stroke,
+  )[
+    #align(center)[*#name* #h(6pt) #text(size: 8.5pt, fill: luma(65))[#detail]]
+  ]
+]
+#stack(
+  dir: ttb,
+  spacing: 5pt,
+  tier(150pt, rgb("#E6F4F1"), rgb("#1A9988"), [Registers], [\~1 cycle, 32 #sym.times 32b]),
+  tier(230pt, rgb("#F2F8F6"), rgb("#1A9988"), [L1 / L2 Cache (SRAM)], [\~1–10 cycles, KiB–MiB]),
+  tier(315pt, rgb("#FAF6F2"), rgb("#8A5A44"), [Main Memory (DRAM)], [\~50–200 cycles, GiB]),
+  tier(400pt, rgb("#FDF3F0"), rgb("#C2553F"), [Secondary Storage (SSD / HDD)], [\~50 us–10 ms, TiB]),
+  v(8pt),
+  box(width: 400pt, grid(
+    columns: (1fr, auto, 1fr),
+    align: (right + horizon, center + horizon, left + horizon),
+    text(size: 8.5pt, fill: luma(80))[Faster, smaller, costlier/byte],
+    box(inset: (x: 10pt))[#text(size: 12pt, fill: luma(115))[#sym.arrow.l.r]],
+    text(size: 8.5pt, fill: luma(80))[Slower, larger, cheaper/byte],
+  )),
+)
 #+END_SRC
 
 - *Registers:* 32 general-purpose 32-bit registers inside the CPU core, read and written within one clock cycle.
@@ -200,7 +404,7 @@ Follow these five checks during Labs 1-4 to avoid silent grading errors:
 
 ** Block 1: hello-machine
 
-This first program places a NUL-terminated string in =.data=, computes ~23 + 50 = 73~ in registers, prints the label and integer sum, emits a newline, and exits cleanly.
+This first program places a NUL-terminated string in =.data=, computes $23 + 50 = 73$ in registers, prints the label and integer sum, emits a newline, and exits cleanly.
 
 #+NAME: hello-machine
 #+BEGIN_SRC mips
@@ -337,13 +541,73 @@ Inspect what changed after *Run*:
 
 * The five ELEC2350 exam shapes and marking discipline
 
+#+CAPTION: The five ELEC2350 exam problem shapes and the exact first line to write down before calculating.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let mint-bg = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream-bg = rgb("#FAF6F2")
+#let red-acc = rgb("#C2553F")
+#let red-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+
+#table(
+  columns: (92pt, 116pt, 262pt),
+  inset: (x: 7pt, y: 6pt),
+  stroke: 0.6pt + luma(210),
+  fill: (x, y) => if y == 0 {
+    teal
+  } else if x == 0 and y == 5 {
+    red-bg
+  } else if x == 0 and y == 4 {
+    cream-bg
+  } else if x == 0 {
+    teal-bg
+  } else if calc.even(y) {
+    mint-bg
+  } else {
+    white
+  },
+  align: (left, left, left),
+  table.header(
+    [#text(fill: white, weight: "bold")[Exam Shape]],
+    [#text(fill: white, weight: "bold")[Typical Prompts]],
+    [#text(fill: white, weight: "bold")[Exact Formula / Check to Write First]],
+  ),
+  [#text(fill: teal, weight: "bold")[1. Convert]],
+  [2's comp, hex, overflow, IEEE~754 single/double],
+  [Bit weights $-2^(n-1), 2^(n-2), dots, 1$; overflow $V = C_"in" plus.o C_"out"$; \ IEEE 754 #text("1 | 8 | 23", font: mono) with bias $127$.],
+
+  [#text(fill: teal, weight: "bold")[2. Encode / Decode]],
+  [R/I/J machine code, branch~&~jump targets],
+  [Field widths #text("6|5|5|5|5|6", font: mono) (R), #text("6|5|5|16", font: mono) (I), #text("6|26", font: mono) (J); \ branch target $= (P C + 4) + 4 times "imm"$.],
+
+  [#text(fill: teal, weight: "bold")[3. Trace]],
+  [MIPS loops, endianness, stack frames, DrMIPS],
+  [Register & stack table (#text("$sp", font: mono), #text("$ra", font: mono), #text("$s0", font: mono)-#text("$s7", font: mono)), \ word addresses stepping by $+4$, byte order check.],
+
+  [#text(fill: brown, weight: "bold")[4. Datapath / Faults]],
+  [Control lines, stuck-at-0/1 faults, pipeline hazards],
+  [Trace active stage path #text("IF → ID → EX → MEM → WB", font: mono); \ verify #text("RegDst", font: mono), #text("ALUSrc", font: mono), #text("MemtoReg", font: mono), forwarding & load-use stall.],
+
+  [#text(fill: red-acc, weight: "bold")[5. Evaluate]],
+  [CPU time, Amdahl's Law, cache mapping, AMAT],
+  [$T_"CPU" = "IC" times "CPI" times T_"clk"$; $S = 1 slash ((1 - f) + f slash s)$; \ split 32-bit address into #text("Tag | Index | Offset", font: mono).],
+)
+#+END_SRC
+
 ELEC2350 homeworks, quizzes, and final exams draw repeatedly from five problem shapes. Identifying the shape on sight tells you which formula, table, or diagram to set up immediately.
 
 - *Convert:* translate values among decimal, binary, hexadecimal, signed two's complement, and IEEE 754 single-precision floating point, and detect signed or unsigned overflow.
 - *Encode and Decode:* convert MIPS32 instructions to 32-bit R/I/J-format hex machine words and disassemble hex words back to assembly, including PC-relative branch offsets and jump targets.
 - *Trace:* hand-execute a MIPS32 loop or recursive function, recording final register values, =$sp= movements, saved stack words, and updated =.data= words.
 - *Datapath, Pipeline Timing, and Faults:* fill control-signal tables, compute single-cycle critical-path delays, diagnose stuck-at-0 or stuck-at-1 hardware faults, and draw 5-stage pipeline cycle diagrams with forwarding paths and load-use stalls.
-- *Evaluate:* compute CPU execution time (=IC * CPI * T_clk=), weighted average CPI, Amdahl's Law speedups and ceilings, dynamic power ratios, cache tag/index/offset splits, hit rates, and AMAT.
+- *Evaluate:* compute CPU execution time ($"IC" times "CPI" times T_"clk"$), weighted average CPI, Amdahl's Law speedups and ceilings, dynamic power ratios, cache tag/index/offset splits, hit rates, and AMAT.
 
 ** Marking discipline
 
@@ -359,7 +623,7 @@ Graders award substantial partial credit when your intermediate steps are explic
 
 Work through these six checks before moving to [[file:number-systems-and-twos-complement.org][Number Systems, Two's Complement, and Integer Arithmetic]].
 
-- Edit =hello-machine= so it computes =100 + 2350=. What exact line appears in Console, and what 8-hex-digit value appears in =$t2=?
+- Edit =hello-machine= so it computes $100 + 2350$. What exact line appears in Console, and what 8-hex-digit value appears in =$t2=?
 - Count the exact number of bytes occupied by ~"ELEC2350 sum = "~ (including its NUL terminator) starting at =0x10010000= in =hello-machine=.
 - In =memory-and-branch-tour=, change =val_b= from =27= to =18= and trace which branch runs.
 - Classify an SSD and a power supply under the five architectural computer components from L1.
@@ -367,7 +631,7 @@ Work through these six checks before moving to [[file:number-systems-and-twos-co
 - In DrMIPS Lab 4, an instruction is highlighted in *yellow* in the Assembled tab. Which pipeline stage is it occupying?
 
 #+BEGIN_SOLUTION
-- *Q1:* Console prints ~ELEC2350 sum = 2450~, and ~$t2 = 0x00000992~.
+- *Q1:* Console prints $"ELEC"2350 sum = 2450$, and ~$t2 = 0x00000992~.
 - *Q2:* 15 printable characters plus 1 NUL byte (=0x00=) = 16 bytes (=0x10010000= through =0x1001000F=).
 - *Q3:* =beq $t0, $t1, equal= is taken, =sll $t2, $t0, 1= computes =36= (=0x00000024=), and Console prints ~stored sum = 36~.
 - *Q4:* SSD belongs to *Memory* (secondary storage), not I/O; the power supply is outside the five architectural components.

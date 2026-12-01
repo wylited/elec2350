@@ -3,6 +3,64 @@
 
 Every MIPS32 arithmetic, shift, and bitwise instruction operates exclusively on 32-bit registers and encodes into a single 32-bit word. Understanding how the 32-register file, signed versus unsigned overflow, 5-bit shift counts, and 16-bit immediate extension rules interact prevents the most frequent exam errors in ELEC2350.
 
+* What actually matters
+
+- *The 32-register ABI is a contract, not a suggestion:* =$t0=–=$t9= are caller-saved scratch registers that any =jal= may overwrite, whereas =$s0=–=$s7= must be preserved by the callee—breaking this rule causes silent corruption when you reach [[procedures-and-the-stack]].
+- *Immediate extension is asymmetric:* arithmetic and comparison I-type instructions (=addi=, =slti=) *sign-extend* their 16-bit immediate (=0x8000= $->$ =0xFFFF8000=), while bitwise logical instructions (=andi=, =ori=, =xori=) *zero-extend* it (=0x8000= $->$ =0x00008000=), directly building on [[number-systems-and-twos-complement]].
+- *32-bit constants take two instructions:* because every MIPS instruction is fixed at 32 bits (see [[machine-code-and-addressing]]), building a full 32-bit constant requires =lui= to load bits =[31:16]= followed by =ori= to merge bits =[15:0]= without sign-extension clobbering the upper half.
+
+#+NAME: fig-mips-register-abi
+#+CAPTION: MIPS 32-register ABI map color-coded by role and preservation contract.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-pale = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let terra = rgb("#C2553F")
+#let terra-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+
+#text(weight: "bold", size: 10pt, fill: teal)[MIPS 32-Register ABI Map]
+#v(4pt)
+
+#table(
+  columns: (76pt, 56pt, 82pt, 178pt, 68pt),
+  inset: (x: 6pt, y: 4.5pt),
+  align: (left, left, left, left, center),
+  stroke: 0.6pt + muted,
+  fill: (col, row) => {
+    if row == 0 { teal }
+    else if row == 1 { rgb("#F2F8F6") }
+    else if row == 2 or row == 7 { terra-bg }
+    else if row == 3 or row == 4 or row == 5 { teal-bg }
+    else if row == 6 { brown-bg }
+    else { rgb("#FAF6F2") }
+  },
+  table.header(
+    text(fill: white, weight: "bold")[Number],
+    text(fill: white, weight: "bold")[ABI Name],
+    text(fill: white, weight: "bold")[Role],
+    text(fill: white, weight: "bold")[Usage Notes],
+    text(fill: white, weight: "bold")[Preserved?],
+  ),
+  [`$0`], [`$zero`], [*Constant 0*], [Hardwired zero; writes are ignored], [Always `0`],
+  [`$1`], [`$at`], [*Assembler Temp*], [Reserved for pseudo-instructions (`li`, `blt`)], [Reserved],
+  [`$2–$3`], [`$v0–$v1`], [*Return / Syscall*], [Function return values & syscall numbers], [Caller-saved],
+  [`$4–$7`], [`$a0–$a3`], [*Arguments*], [First four procedure arguments], [Caller-saved],
+  [`$8–$15, $24–$25`], [`$t0–$t9`], [*Temporaries*], [Scratch values; may be overwritten by `jal`], [Caller-saved],
+  [`$16–$23`], [`$s0–$s7`], [*Saved*], [Long-lived variables; callee must save/restore], [*Callee-saved*],
+  [`$26–$27`], [`$k0–$k1`], [*OS Kernel*], [Reserved for exception/interrupt handlers], [Reserved],
+  [`$28`], [`$gp`], [*Global Pointer*], [Points into static global data segment], [*Callee-saved*],
+  [`$29`], [`$sp`], [*Stack Pointer*], [Top of runtime stack (grows downward)], [*Callee-saved*],
+  [`$30`], [`$fp`], [*Frame Pointer*], [Fixed base of current stack frame], [*Callee-saved*],
+  [`$31`], [`$ra`], [*Return Address*], [Written automatically by `jal`], [*Callee-saved*],
+)
+#+END_SRC
+
 * Design principles and load/store
 
 MIPS is a reduced instruction set computer (RISC) architecture shaped by four hardware design principles. Every encoding boundary and datapath choice you encounter later in the course follows directly from these four rules.
@@ -44,7 +102,7 @@ The processor exposes 32 general-purpose 32-bit registers numbered =$0= through 
 | 30     | =$fp=     | Frame pointer                       | Yes                   |
 | 31     | =$ra=     | Return address (written by =jal=)   | Yes                   |
 
-** Hardwired $zero and hardware-enforced rules
+** Hardwired =$zero= and hardware-enforced rules
 
 Silicon hardware enforces only two register behaviors across the entire 32-register file:
 
@@ -54,7 +112,7 @@ Silicon hardware enforces only two register behaviors across the entire 32-regis
 Because =$zero= is always available as a source operand, MIPS omits dedicated opcodes for several common operations and synthesizes them with =$zero=:
 
 - *Register copy*: =add $t0, $t1, $zero= or =addu $t0, $t1, $zero= copies =$t1= into =$t0=.
-- *Two's-complement negation*: =sub $t0, $zero, $t1= computes =-$t1= (trapping on =-2^31=); =subu $t0, $zero, $t1= wraps.
+- *Two's-complement negation*: =sub $t0, $zero, $t1= computes =-$t1= (trapping on $-2^31$); =subu $t0, $zero, $t1= wraps.
 - *Bitwise NOT*: =nor $t0, $t1, $zero= computes =~$t1=.
 - *Load small signed constant*: =addi $t0, $zero, -42= sets ~$t0 = -42~.
 
@@ -83,26 +141,26 @@ MIPS provides six core 32-bit addition and subtraction instructions. At the ALU 
 
 MIPS has no =subi= instruction because =addi= already carries a signed 16-bit two's-complement immediate. To subtract a small positive constant such as =57= (=0x39=), negate the constant and write =addi $t4, $t2, -57=. Omitting =subi= saves an opcode while covering the common case with one instruction.
 
-Watch the asymmetric 16-bit signed boundary =-32768..32767= (=-2^15= to =2^15 - 1=):
+Watch the asymmetric 16-bit signed boundary =-32768..32767= ($-2^15$ to $2^15 - 1$):
 
 - Subtracting =32768= fits in one instruction: =addi $t0, $t1, -32768= is valid because =-32768= is representable in 16-bit two's complement (=0x8000=).
 - Adding =32768= (or subtracting =-32768=) does *not* fit in =addi= because =+32768= exceeds =32767=. You must load =32768= into a register with =ori $t2, $zero, 32768= (zero-extended) and then execute =add $t0, $t1, $t2=.
 
 ** Overflow detection: trap versus wrap
 
-Signed two's-complement overflow occurs only when operands have compatible signs that force the result across the 32-bit sign boundary (~-2^31 = -2147483648~ to ~2^31 - 1 = 2147483647~):
+Signed two's-complement overflow occurs only when operands have compatible signs that force the result across the 32-bit sign boundary ($-2^31 = -2147483648$ to $2^31 - 1 = 2147483647$):
 
 | Operation | Operand A sign | Operand B sign | Result sign indicating overflow |
 |-----------+----------------+----------------+---------------------------------|
-| =A + B=   | Positive (>=0) | Positive (>=0) | Negative (< 0, bit 31 is 1)     |
-| =A + B=   | Negative (< 0) | Negative (< 0) | Non-negative (>=0, bit 31 is 0) |
-| =A - B=   | Positive (>=0) | Negative (< 0) | Negative (< 0, bit 31 is 1)     |
-| =A - B=   | Negative (< 0) | Positive (>=0) | Non-negative (>=0, bit 31 is 0) |
+| $A + B$   | Positive (>=0) | Positive (>=0) | Negative (< 0, bit 31 is 1)     |
+| $A + B$   | Negative (< 0) | Negative (< 0) | Non-negative (>=0, bit 31 is 0) |
+| $A - B$   | Positive (>=0) | Negative (< 0) | Negative (< 0, bit 31 is 1)     |
+| $A - B$   | Negative (< 0) | Positive (>=0) | Non-negative (>=0, bit 31 is 0) |
 
 Adding operands of opposite signs can never overflow; subtracting operands of the same sign can never overflow.
 
 - When =add=, =addi=, or =sub= detects signed overflow, the CPU raises an arithmetic overflow exception and leaves the destination register unchanged.
-- When =addu=, =addiu=, or =subu= executes, the CPU suppresses the overflow exception and wraps the 32-bit result modulo =2^32=. C compilers emit =addu=, =addiu=, and =subu= even for signed C =int= variables and pointer arithmetic because C does not trap on integer overflow.
+- When =addu=, =addiu=, or =subu= executes, the CPU suppresses the overflow exception and wraps the 32-bit result modulo $2^32$. C compilers emit =addu=, =addiu=, and =subu= even for signed C =int= variables and pointer arithmetic because C does not trap on integer overflow.
 - Critical detail on =addiu=: the =u= means "no overflow trap", *not* "zero-extend the immediate". =addiu= still sign-extends its 16-bit immediate from =-32768..32767=, which is why =addiu $sp, $sp, -16= is legal and decrements the stack pointer by 16 without trapping.
 
 * Shift instructions
@@ -118,13 +176,13 @@ MIPS provides three shift directions—logical left, logical right, and arithmet
 | =srlv=      | R      | ~rd = rt >>> (rs & 31)~              | Low 5 bits of =rs=  |
 | =srav=      | R      | ~rd = rt >> (rs & 31)~               | Low 5 bits of =rs=  |
 
-Check the operand order on variable shifts carefully: in =sllv $rd, $rt, $rs=, the *second* operand (=$rt=) is the value being shifted and the *third* operand (=$rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
+Check the operand order on variable shifts carefully: in =sllv ~rd, ~rt, ~rs=, the *second* operand (=~rt=) is the value being shifted and the *third* operand (=$rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
 
 ** Arithmetic meaning: multiply, unsigned divide, and floor division
 
-- *Logical left shift (=sll=)*: shifting left by =k= bits multiplies the value by =2^k= modulo =2^32=. Unlike =add=, =sll= never traps on overflow; bits shifted past bit 31 are discarded.
-- *Logical right shift (=srl=)*: inserts =0= bits into the vacant upper positions regardless of the sign bit. For an unsigned integer, =srl= by =k= divides by =2^k= and truncates toward zero. Applied to a negative signed word, =srl= clears bit 31 and turns the number positive (for example, ~-16 = 0xFFFFFFF0~ shifted logically right by 2 becomes ~0x3FFFFFFC = 1073741820~).
-- *Arithmetic right shift (=sra=)*: replicates bit 31 (the sign bit) into the vacant upper positions. For any signed integer, =sra= by =k= divides by =2^k= and *floors toward negative infinity*. On even negative multiples of =2^k=, flooring matches C division: ~-16 >> 2 = -4~. On odd negative numbers, they diverge: =-7= is =0xFFFFFFF9=, so =sra= by 1 yields ~0xFFFFFFFC = -4~, whereas C integer division =-7 / 2= truncates toward zero and yields =-3=.
+- *Logical left shift (=sll=)*: shifting left by =k= bits multiplies the value by $2^k$ modulo $2^32$. Unlike =add=, =sll= never traps on overflow; bits shifted past bit 31 are discarded.
+- *Logical right shift (=srl=)*: inserts =0= bits into the vacant upper positions regardless of the sign bit. For an unsigned integer, =srl= by =k= divides by $2^k$ and truncates toward zero. Applied to a negative signed word, =srl= clears bit 31 and turns the number positive (for example, ~-16 = 0xFFFFFFF0~ shifted logically right by 2 becomes ~0x3FFFFFFC = 1073741820~).
+- *Arithmetic right shift (=sra=)*: replicates bit 31 (the sign bit) into the vacant upper positions. For any signed integer, =sra= by =k= divides by $2^k$ and *floors toward negative infinity*. On even negative multiples of $2^k$, flooring matches C division: ~-16 >> 2 = -4~. On odd negative numbers, they diverge: =-7= is =0xFFFFFFF9=, so =sra= by 1 yields ~0xFFFFFFFC = -4~, whereas C integer division $-7 / 2$ truncates toward zero and yields =-3=.
 
 ** The 5-bit shamt limit and the canonical nop
 
@@ -173,6 +231,88 @@ main:
 : -4
 
 * Bitwise operations and the extension asymmetry
+
+#+NAME: fig-mips-extension-asymmetry
+#+CAPTION: 16-bit immediate extension asymmetry for 0x8000: arithmetic/memory sign-extends while logical zero-extends.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-pale = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let terra = rgb("#C2553F")
+#let terra-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let code = text.with(font: "DejaVu Sans Mono", size: 0.8em)
+#let code-b = text.with(font: "DejaVu Sans Mono", size: 0.8em, weight: "bold", stroke: 0.22pt)
+
+#text(weight: "bold", size: 10pt, fill: teal)[16-Bit Immediate Extension Asymmetry (#code-b[imm = 0x8000])]
+#v(6pt)
+
+#grid(
+  columns: (224pt, 224pt),
+  gutter: 12pt,
+  rect(width: 100%, fill: terra-bg, stroke: 0.9pt + terra, radius: 4pt, inset: 8pt)[
+    #text(weight: "bold", fill: terra)[Sign-Extension #code-b[(addi, addiu, slti, lw, sw)]]
+    #v(4pt)
+    #text(size: 8pt, fill: muted)[Bit 15 (`1`) is replicated across bits `[31:16]`]
+    #v(6pt)
+    #grid(
+      columns: (102pt, 102pt),
+      gutter: 4pt,
+      rect(width: 100%, fill: white, stroke: 0.8pt + terra, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(size: 8pt, fill: terra, weight: "bold")[Bits 31..16 (sign fill)] \
+          `1111 1111 1111 1111` \
+          #code-b[0xFFFF]
+        ]
+      ],
+      rect(width: 100%, fill: brown-bg, stroke: 0.8pt + brown, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(size: 8pt, fill: brown, weight: "bold")[Bits 15..0 (imm)] \
+          #code-b[1]#code[000 0000 0000 0000] \
+          #code-b[0x8000]
+        ]
+      ],
+    )
+    #v(5pt)
+    #align(center)[
+      Result: #code-b[0xFFFF8000] (`-32768` in two's complement)
+    ]
+  ],
+  rect(width: 100%, fill: teal-pale, stroke: 0.9pt + teal, radius: 4pt, inset: 8pt)[
+    #text(weight: "bold", fill: teal)[Zero-Extension #code-b[(andi, ori, xori)]]
+    #v(4pt)
+    #text(size: 8pt, fill: muted)[Bits `[31:16]` are always padded with `0`]
+    #v(6pt)
+    #grid(
+      columns: (102pt, 102pt),
+      gutter: 4pt,
+      rect(width: 100%, fill: white, stroke: 0.8pt + teal, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(size: 8pt, fill: teal, weight: "bold")[Bits 31..16 (zero fill)] \
+          `0000 0000 0000 0000` \
+          #code-b[0x0000]
+        ]
+      ],
+      rect(width: 100%, fill: brown-bg, stroke: 0.8pt + brown, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(size: 8pt, fill: brown, weight: "bold")[Bits 15..0 (imm)] \
+          `1000 0000 0000 0000` \
+          #code-b[0x8000]
+        ]
+      ],
+    )
+    #v(5pt)
+    #align(center)[
+      Result: #code-b[0x00008000] (`+32768` unsigned bitmask)
+    ]
+  ],
+)
+#+END_SRC
 
 MIPS provides four R-type bitwise instructions (=and=, =or=, =xor=, =nor=) and three I-type bitwise immediate instructions (=andi=, =ori=, =xori=). There is no =nori= instruction and no standalone hardware =not= instruction.
 
@@ -335,25 +475,108 @@ main:
 
 Because an I-type instruction holds only 16 immediate bits, MIPS loads an arbitrary 32-bit constant in two instructions: =lui= (load upper immediate) followed by =ori= (OR immediate).
 
-=lui $rt, imm16= copies =imm16= into bits 31..16 of =$rt= and zeroes bits 15..0. A following =ori $rt, $rt, low16= zero-extends =low16= to =0x0000low16= and ORs it into the cleared lower halfword without touching bits 31..16.
+=lui ~rt, imm16= copies =imm16= into bits 31..16 of =~rt= and zeroes bits 15..0. A following =ori ~rt, ~rt, low16= zero-extends =low16= to =0x0000low16= and ORs it into the cleared lower halfword without touching bits 31..16.
 
-#+NAME: lui-ori-diagram
-#+BEGIN_SRC diagram
-lui $t0, 0x1234
-+-------------------------------+-------------------------------+
-| 0001 0010 0011 0100 (0x1234)  | 0000 0000 0000 0000 (0x0000)  |
-+-------------------------------+-------------------------------+
- 31                           16 15                            0
+#+CAPTION: Constructing a 32-bit constant (=0x12345678=) in MIPS32 using =lui= for the upper 16 bits followed by =ori= with a zero-extended lower 16-bit immediate.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
 
-ori $t0, $t0, 0x5678   (immediate zero-extended to 0x00005678)
-+-------------------------------+-------------------------------+
-| 0000 0000 0000 0000 (0x0000)  | 0101 0110 0111 1000 (0x5678)  |
-+-------------------------------+-------------------------------+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-fill = luma(245)
+#let code = text.with(font: "DejaVu Sans Mono", size: 0.8em)
+#let code-b = text.with(font: "DejaVu Sans Mono", size: 0.8em, weight: "bold", stroke: 0.22pt)
 
-Result in $t0 = 0x12345678
-+-------------------------------+-------------------------------+
-| 0001 0010 0011 0100 (0x1234)  | 0101 0110 0111 1000 (0x5678)  |
-+-------------------------------+-------------------------------+
+#let half-box(body, fill: gray-fill, stroke: 1pt + gray-stroke, text-fill: luma(45)) = rect(
+  width: 104pt,
+  height: 34pt,
+  fill: fill,
+  stroke: stroke,
+  radius: 3pt,
+  inset: 4pt,
+  align(center + horizon, text(fill: text-fill, body)),
+)
+
+#let reg-pair(left-cell, right-cell) = stack(
+  dir: ltr,
+  spacing: 4pt,
+  left-cell,
+  right-cell,
+)
+
+#grid(
+  columns: (118pt, 212pt, 65pt),
+  column-gutter: 10pt,
+  row-gutter: 7pt,
+  align: (left + horizon, center + horizon, left + horizon),
+
+  [],
+  grid(
+    columns: (104pt, 104pt),
+    column-gutter: 4pt,
+    align: center,
+    text(size: 8pt, weight: "semibold", fill: luma(95))[Bits 31..16 (Upper 16)],
+    text(size: 8pt, weight: "semibold", fill: luma(95))[Bits 15..0 (Lower 16)],
+  ),
+  [],
+
+  stack(
+    spacing: 2pt,
+    text(weight: "bold", fill: teal)[1. #code-b[lui \$t0, 0x1234]],
+    text(size: 8pt, fill: luma(95))[Load upper 16 bits, clear lower 16],
+  ),
+  reg-pair(
+    half-box([#code-b[0x1234]], fill: teal-soft, stroke: 1.2pt + teal, text-fill: teal),
+    half-box([`0x0000`], fill: gray-fill, stroke: 1pt + gray-stroke, text-fill: luma(110)),
+  ),
+  text(size: 8pt, fill: luma(95))[`$t0` after `lui`],
+
+  stack(
+    spacing: 2pt,
+    text(weight: "bold", fill: brown)[2. #code-b[ori \$t0, \$t0, 0x5678]],
+    text(size: 8pt, fill: luma(95))[16-bit immediate is zero-extended],
+  ),
+  reg-pair(
+    half-box(
+      stack(spacing: 1pt, [`0x0000`], text(size: 8pt, fill: luma(115))[(zero-extended)]),
+      fill: gray-fill,
+      stroke: (paint: gray-stroke, thickness: 1pt, dash: "dashed"),
+      text-fill: luma(110),
+    ),
+    half-box([#code-b[0x5678]], fill: brown-soft, stroke: 1.2pt + brown, text-fill: brown),
+  ),
+  text(size: 8pt, fill: luma(95))[Zero-extended imm],
+
+  [],
+  stack(
+    spacing: 7pt,
+    align(center, text(size: 8pt, weight: "bold", fill: luma(90))[bitwise OR (#code-b[|])]),
+    line(length: 212pt, stroke: 1.2pt + luma(120)),
+  ),
+  [],
+
+  stack(
+    spacing: 2pt,
+    text(weight: "bold", fill: coral)[3. Bitwise OR result],
+    text(size: 8pt, fill: luma(95))[Full 32-bit constant in `$t0`],
+  ),
+  reg-pair(
+    half-box([#code-b[0x1234]], fill: teal-soft, stroke: 1.2pt + teal, text-fill: teal),
+    half-box([#code-b[0x5678]], fill: brown-soft, stroke: 1.2pt + brown, text-fill: brown),
+  ),
+  box(
+    fill: coral-soft,
+    stroke: 1.2pt + coral,
+    radius: 4pt,
+    inset: (x: 6pt, y: 5pt),
+  )[#text(size: 8pt, weight: "bold", fill: coral)[#code-b[\= 0x12345678]]],
+)
 #+END_SRC
 
 ** Why lui plus addi fails when bit 15 is 1
@@ -421,7 +644,7 @@ The table below covers all four canonical HW1 Q4 traps with their verdict, hardw
 | =ori $t2, $t5, 0x1A2B3C4D= | Invalid | 32-bit immediate exceeds 16-bit =0..65535=   | =lui $at, 0x1A2B=; =ori $at, $at, 0x3C4D=; =or $t2, $t5, $at=              |
 | =sll $s5, $s2, 0x26=       | Invalid | =0x26= (=38=) exceeds 5-bit =shamt= (=0..31=) | =sll $s5, $s2, 31=; =sll $s5, $s5, 7= (or =add $s5, $zero, $zero=, since >=32 yields 0) |
 
-Notice the two ways to fix =sll $s5, $s2, 0x26=: splitting =38= into =31 + 7= (=sll $s5, $s2, 31= followed by =sll $s5, $s5, 7=) is valid hardware MIPS, and because shifting any 32-bit word left by 32 or more bits pushes every bit out, the result is always =0=—so =add $s5, $zero, $zero= achieves the exact same result in one instruction.
+Notice the two ways to fix =sll $s5, $s2, 0x26=: splitting =38= into $31 + 7$ (=sll $s5, $s2, 31= followed by =sll $s5, $s5, 7=) is valid hardware MIPS, and because shifting any 32-bit word left by 32 or more bits pushes every bit out, the result is always =0=—so =add $s5, $zero, $zero= achieves the exact same result in one instruction.
 
 ** Lab 1 instruction-budget discipline
 
@@ -432,7 +655,7 @@ Lab 1 and exam optimization problems often cap the number of hardware instructio
 - *Invert or set all ones in one op*: =nor $t0, $t1, $zero= computes =~$t1=; =nor $t0, $zero, $zero= or =addi $t0, $zero, -1= sets ~$t0 = 0xFFFFFFFF~.
 - *Count expanded hardware instructions, not source lines*: =li $t0, 0x12345678= and =la $t0, label= each expand to *two* hardware instructions (=lui= + =ori=). Always count the post-expansion instruction stream.
 
-* Pseudo-instruction expansion and $at clobbering
+* Pseudo-instruction expansion and =$at= clobbering
 
 Assemblers such as SPIM, MARS, and this browser kernel accept convenient pseudo-instructions and expand them into one or more real MIPS32 hardware instructions before generating machine code. Whenever an expansion needs a temporary register, the assembler uses =$at= (register =$1=), which is why hand-written code must never keep live values in =$at=.
 
@@ -459,11 +682,36 @@ Assemblers such as SPIM, MARS, and this browser kernel accept convenient pseudo-
 
 #+BEGIN_SOLUTION
 - *Q1 (Bitwise NOT):* =nor $t0, $t1, $zero=.
-- *Q2 (32-bit constant):* =lui $s0, 0xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
+- *Q2 (32-bit constant):* =lui $s0, 0 xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
 - *Q3 (Shift comparison):* =srl= gives =0x7FFFFFFC= (=2147483644=); =sra= gives =0xFFFFFFFC= (=-4=).
-- *Q4 (Validity check):* Invalid because =40000 > 32767=; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
+- *Q4 (Validity check):* Invalid because $40000 > 32767$; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
 - *Q5 (HW1 Q3 variant):* =srl= yields =0x00123456=, and =andi 0x00FF= extracts the low byte =0x00000056= (=86=).
 #+END_SOLUTION
+
+#+NAME: ex-mips-bit-extract
+#+EXERCISE: Build 0x12345678 with lui+ori and extract bits [15:8]
+#+CHECK: 86
+#+BEGIN_SRC mips
+.text
+main:
+    # Verify lui + ori builds 0x12345678, then srl by 8 and andi 0xFF -> 0x56 = 86
+    lui   $t0, 0x1234
+    ori   $t0, $t0, 0x5678
+    srl   $t1, $t0, 8
+    andi  $a0, $t1, 0xFF
+    li    $v0, 1
+    syscall
+    li    $a0, 10
+    li    $v0, 11
+    syscall
+    li    $v0, 10
+    syscall
+#+END_SRC
+#+RESULTS:
+: 86
+#+BEGIN_HINT
+Use =ori= rather than =addi= to attach the lower 16 bits after =lui=. Because =ori= *zero-extends* its immediate (=0x00005678=), bitwise OR leaves bits =[31:16]= untouched for any lower half. By contrast, =addi= *sign-extends* its immediate: if bit 15 of the lower half were =1= (any value $>=$ =0x8000=), =addi= would treat it as a negative number (=0xFFFFxxxx=) and borrow =1= from the upper 16 bits placed by =lui=.
+#+END_HINT
 
 * Common traps
 

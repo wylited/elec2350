@@ -13,6 +13,119 @@ finals gym covering all five ELEC2350 exam
 shapes, a rapid-fire 8-question mock mini-final,
 and a complete memorize-vs-derive table.
 
+* What actually matters
+
+- *32-bit address breakdown:* Every byte address splits into =Tag | Index | Byte Offset= with $"Offset" = log_2("block bytes")$ and $"Index" = log_2("sets")$ (extending the byte-addressable memory model from [[memory-alignment-and-endianness]]); a cache hit requires both =Valid = 1= and an exact tag match.
+- *The 3Cs and AMAT:* Compulsory, capacity, and conflict misses each respond to a distinct structural lever (block size, total capacity, or associativity), and every miss feeds directly into $"AMAT" = "Hit Time" + "Miss Rate" times "Miss Penalty"$ and the memory-stall CPI model from [[performance-and-amdahl]].
+- *End-to-end finals synthesis:* Exam problems combine datapath latency from [[single-cycle-datapath-and-control]], load-use hazard counting from [[pipeline-hazards-and-forwarding]], and cache hit/miss traces into one unified execution-time calculation.
+
+#+CAPTION: Direct-mapped cache lookup from a 32-bit address through the cache table, Tag Comparator, and AND gate to Hit/Miss.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+
+#stack(
+  spacing: 8pt,
+  align(center)[
+    #text(weight: "bold", fill: brown)[32-bit Byte Address]
+    #v(2pt)
+    #grid(
+      columns: (130pt, 95pt, 105pt),
+      gutter: 2pt,
+      rect(width: 100%, fill: coral-bg, stroke: 1pt + coral, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(weight: "bold", fill: coral)[Tag]\
+          #text(size: 8pt, fill: muted)[$32 - s - b$ bits]
+        ]
+      ],
+      rect(width: 100%, fill: teal-bg, stroke: 1pt + teal, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(weight: "bold", fill: teal)[Index]\
+          #text(size: 8pt, fill: muted)[$s = log_2("sets")$]
+        ]
+      ],
+      rect(width: 100%, fill: brown-bg, stroke: 1pt + brown, radius: 3pt, inset: 5pt)[
+        #align(center)[
+          #text(weight: "bold", fill: brown)[Block / Byte Offset]\
+          #text(size: 8pt, fill: muted)[$b = log_2("block bytes")$]
+        ]
+      ],
+    )
+  ],
+
+  align(center)[
+    #grid(
+      columns: (130pt, 95pt, 105pt),
+      gutter: 2pt,
+      align(center, text(fill: coral, size: 8pt)[$arrow.b$ to Comparator]),
+      align(center, text(fill: teal, size: 8pt)[$arrow.b$ selects Set `i`]),
+      align(center, text(fill: brown, size: 8pt)[$arrow.b$ selects Byte/Word]),
+    )
+  ],
+
+  align(center)[
+    #table(
+      columns: (42pt, 36pt, 90pt, 145pt),
+      rows: (auto, 21pt, 21pt, 21pt, 21pt),
+      align: center + horizon,
+      stroke: 0.6pt + muted,
+      inset: (x: 5pt, y: 4pt),
+      table.header(
+        table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Index]),
+        table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Valid]),
+        table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Tag]),
+        table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Data Block]),
+      ),
+      [0], [1], [#text("0x00401", font: mono, size: 8.5pt)], [Block 0],
+      table.cell(fill: teal-soft, text(fill: muted)[...]),
+      table.cell(fill: teal-soft, text(fill: muted)[...]),
+      table.cell(fill: teal-soft, text(fill: muted)[...]),
+      table.cell(fill: teal-soft, text(fill: muted)[...]),
+      table.cell(fill: teal-bg, text(weight: "bold", fill: teal, font: mono, size: 8.5pt)[i]),
+      table.cell(fill: teal-bg, text(weight: "bold", fill: teal, font: mono, size: 8.5pt)[V]),
+      table.cell(fill: coral-bg, text(weight: "bold", fill: coral, font: mono, size: 8.5pt)[Cache[i].Tag]),
+      table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Selected Data Block]),
+      [$2^s - 1$], [0], [#text("0x00000", font: mono, size: 8.5pt)], [Block $2^s - 1$],
+    )
+  ],
+
+  align(center)[
+    #grid(
+      columns: (auto, auto, auto, auto, auto),
+      gutter: 6pt,
+      align: horizon,
+      rect(fill: coral-bg, stroke: 1pt + coral, radius: 4pt, inset: (x: 8pt, y: 6pt))[
+        #align(center)[
+          #text(weight: "bold", fill: coral)[Tag Comparator]\
+          #text(size: 8pt, fill: muted, font: mono)[Addr.Tag == Cache[i].Tag]
+        ]
+      ],
+      text(size: 10pt, weight: "bold", fill: muted)[$arrow.r$],
+      rect(fill: teal-soft, stroke: 1pt + teal, radius: 4pt, inset: (x: 8pt, y: 6pt))[
+        #align(center)[
+          #text(weight: "bold", fill: teal)[AND Gate]\
+          #text(size: 8pt, fill: muted, font: mono)[V == 1 and Tag Match]
+        ]
+      ],
+      text(size: 10pt, weight: "bold", fill: muted)[$arrow.r$],
+      rect(fill: teal-bg, stroke: 1.2pt + teal, radius: 10pt, inset: (x: 10pt, y: 6pt))[
+        #text(weight: "bold", fill: teal)[Hit / Miss]
+      ],
+    )
+  ],
+)
+#+END_SRC
+
 * Memory hierarchy and the principle of locality
 
 Processor clock periods shrink far faster than
@@ -42,36 +155,55 @@ splits every 32-bit byte address into three
 fields from LSB to MSB:
 
 - *Offset*: ~log2(block_bytes)~ (16 B, 4 words -> 4 bits: =[3:2]= word, =[1:0]= byte).
-- *Index*: ~log2(num_sets)~; for direct-mapped, ~num_sets = cache_size / block_size~.
-- *Tag*: ~32 - index_bits - offset_bits~ verifies the resident block matches the requested address.
+- *Index*: ~log2(num_sets)~; for direct-mapped, $"num_sets" = "cache_size" / "block_size"$.
+- *Tag*: $32 - "index_bits" - "offset_bits"$ verifies the resident block matches the requested address.
 
 For a 16 KiB direct-mapped cache with 16-byte
-blocks, ~num_blocks = 16384 / 16 = 1024~, giving
+blocks, $"num_blocks" = 16384 / 16 = 1024$, giving
 ~index = 10~, ~offset = 4~, and
 ~tag = 32 - 10 - 4 = 18~.
 
-#+NAME: dm-cache-diagram
-#+BEGIN_SRC diagram
-32-bit address (16 KiB direct-mapped, 16B blocks, 1024 sets):
-+---------------------+----------------+-----------+
-|     Tag [31:14]     |  Index [13:4]  | Off [3:0] |
-|       18 bits       |    10 bits     |  4 bits   |
-+----------+----------+-------+--------+-----------+
-           |                  v selects 1 of 1024 sets
-           |   +---+----------+---------------------+
-           |   | V | Tag (18) | Data (16 bytes)     |
-           |   +---+----------+---------------------+
-           |     |      |
-           v     |      v
-         +---+   |   (compare)
-         | = |<--+------'
-         +-+-+   |
-           |     v
-           +-->[AND]--> Hit (1) / Miss (0)
+#+CAPTION: 32-bit address decomposition and tag-valid lookup for a 16 KiB direct-mapped cache (16-byte blocks, 1024 sets)
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#let addr_box(w, title, sub, fill, stroke) = block(
+  width: w, height: 31pt, inset: (x: 4pt, y: 4pt), radius: 2pt,
+  fill: fill, stroke: 0.85pt + stroke,
+)[#align(center + horizon)[*#title* #linebreak() #text(size: 8pt, fill: luma(65))[#sub]]]
+
+#stack(
+  dir: ttb,
+  spacing: 8pt,
+  align(center)[
+    #stack(dir: ltr, spacing: 2pt,
+      addr_box(150pt, [Tag \[31:14\]], [18 bits], rgb("#E6F4F1"), rgb("#1A9988")),
+      addr_box(115pt, [Index \[13:4\]], [10 bits → 1024 sets], rgb("#FAF6F2"), rgb("#8A5A44")),
+      addr_box(85pt, [Offset \[3:0\]], [4 bits → 16 B], luma(245), luma(140)),
+    )
+  ],
+  align(center)[
+    #text(size: 8pt, fill: luma(70))[Index selects 1 of 1024 cache lines; Tag compares against stored Tag]
+    #v(2.5pt)
+  ],
+  align(center)[
+    #stack(dir: ltr, spacing: 2pt,
+      addr_box(36pt, [V], [1 bit], rgb("#FDF3F0"), rgb("#C2553F")),
+      addr_box(110pt, [Stored Tag], [18 bits], rgb("#E6F4F1"), rgb("#1A9988")),
+      addr_box(204pt, [Cached Block Data], [16 bytes (4 words)], luma(248), luma(140)),
+    )
+  ],
+  align(center)[
+    #box(
+      inset: (x: 10pt, y: 5pt), radius: 3pt,
+      fill: rgb("#F2F8F6"), stroke: 0.85pt + rgb("#1A9988"),
+    )[*Hit* = (V == 1) AND (Address Tag == Stored Tag)]
+  ],
+)
 #+END_SRC
 
 A lookup hits only when *both* Valid
-~V = 1~ and stored tag equals address tag. On
+$V = 1$ and stored tag equals address tag. On
 reset, all Valid bits start at =0=.
 
 ** Total cache SRAM size
@@ -147,9 +279,69 @@ Notice both effects in one trace: =0x04= and
 =0x08= hit on the 16-byte block loaded by
 =0x00=, then =0x40= evicts set =0=
 (=0x00..0x0F=), causing conflict misses on
-=0x0C= and =0x44= (hit rate ~2 / 7 = 28.6%~).
+=0x0C= and =0x44= (hit rate $2 / 7 = 28.6%$).
 
 * Associativity, the 3Cs, write policies, and AMAT
+
+#+CAPTION: The 3Cs of cache misses, their primary hardware mitigations, and how they drive AMAT.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#import "@preview/cetz:0.5.2"
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let muted = luma(125)
+#let gray-stroke = luma(140)
+#let ink = luma(35)
+
+#cetz.canvas(length: 1pt, {
+  import cetz.draw: *
+
+  set-style(stroke: 0.9pt + gray-stroke, fill: none)
+
+  let cell(x, y, w, h, body, fill: none, stroke: 0.9pt + gray-stroke, radius: 4pt) = {
+    rect((x, y), (x + w, y + h), radius: radius, fill: fill, stroke: stroke)
+    content((x + w / 2, y + h / 2), body)
+  }
+  let wire(pts, color: ink, weight: 0.9pt, head: ">") = line(
+    ..pts,
+    stroke: weight + color,
+    mark: if head == none { none } else { (end: head, fill: color) },
+  )
+
+  cell(150, 156, 150, 28, align(center)[#text(weight: "bold", fill: brown)[3Cs of Cache Misses]], fill: brown-bg, stroke: 1pt + brown)
+
+  cell(0, 106, 138, 30, align(center)[#text(weight: "bold", fill: teal)[Compulsory] \ #text(size: 8pt, fill: muted)[First access to block]], fill: teal-soft, stroke: 0.9pt + teal)
+  cell(156, 106, 138, 30, align(center)[#text(weight: "bold", fill: coral)[Capacity] \ #text(size: 8pt, fill: muted)[Working set exceeds cache]], fill: coral-bg, stroke: 0.9pt + coral)
+  cell(312, 106, 138, 30, align(center)[#text(weight: "bold", fill: brown)[Conflict] \ #text(size: 8pt, fill: muted)[Set index collisions]], fill: brown-bg, stroke: 0.9pt + brown)
+
+  cell(0, 56, 138, 30, align(center)[#text(weight: "bold", fill: teal)[Increase block size] \ #text(size: 8pt, fill: muted)[Exploits spatial locality]], fill: teal-bg, stroke: 0.9pt + teal)
+  cell(156, 56, 138, 30, align(center)[#text(weight: "bold", fill: coral)[Increase cache size] \ #text(size: 8pt, fill: muted)[Holds more active blocks]], fill: coral-bg, stroke: 0.9pt + coral)
+  cell(312, 56, 138, 30, align(center)[#text(weight: "bold", fill: brown)[Increase associativity] \ #text(size: 8pt, fill: muted)[More ways per set]], fill: brown-bg, stroke: 0.9pt + brown)
+
+  cell(91, 0, 268, 36, align(center)[#text(weight: "bold", fill: teal)[$"AMAT" = "Hit Time" + "Miss Rate" times "Miss Penalty"$] \ #text(size: 8pt, fill: muted)[Lower Miss Rate must outweigh any Hit Time or Miss Penalty growth]], fill: teal-bg, stroke: 1.2pt + teal, radius: 5pt)
+
+  // 3Cs fan-out
+  wire(((200, 156), (200, 146), (69, 146), (69, 136)), color: teal)
+  wire(((225, 156), (225, 136)), color: coral)
+  wire(((250, 156), (250, 146), (381, 146), (381, 136)), color: brown)
+
+  // each mitigation feeds AMAT
+  wire(((69, 106), (69, 86)), color: teal)
+  wire(((225, 106), (225, 86)), color: coral)
+  wire(((381, 106), (381, 86)), color: brown)
+
+  wire(((69, 56), (105, 36)), color: teal)
+  wire(((225, 56), (225, 36)), color: coral)
+  wire(((381, 56), (349, 36)), color: brown)
+})
+#+END_SRC
 
 Higher associativity cuts conflict misses by
 giving each set multiple ways. Doubling ways (at
@@ -164,22 +356,88 @@ fixed cache and block size) halves sets, shrinks
 | Fully associative | 1024 | 1 | 28 | 0 | 4 | 1024 |
 
 #+NAME: two-way-cache-diagram
-#+BEGIN_SRC diagram
-16 KiB cache, 16B blocks, 2-way set-associative (512 sets):
-+----------------------+---------------+-----------+
-|     Tag [31:13]      | Index [12:4]  | Off [3:0] |
-|       19 bits        |    9 bits     |  4 bits   |
-+----------------------+------+--------+-----------+
-                              | selects 1 of 512 sets
-          +-------------------+-------------------+
-          v Way 0                                 v Way 1
-  +---+---------+-----------+         +---+---------+-----------+
-  | V | Tag(19) | Data(16B) |         | V | Tag(19) | Data(16B) |
-  +---+---------+-----------+         +---+---------+-----------+
-          |                                       |
-          +--> [Cmp0 & V0] --> [OR] <-- [Cmp1 & V1] <--+
-                                 |
-                             Hit / Miss
+#+CAPTION: 16 KiB 2-way set-associative cache lookup (512 sets, 16 B blocks) showing 32-bit address decomposition, parallel tag comparison, and hit/miss logic.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/cetz:0.5.2"
+
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let teal-tint = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-fill = luma(245)
+#let ink = luma(35)
+#let mono = "DejaVu Sans Mono"
+
+#cetz.canvas(length: 1pt, {
+  import cetz.draw: *
+
+  set-style(stroke: 0.9pt + gray-stroke, fill: none)
+
+  let cell(x, y, w, h, body, fill: gray-fill, stroke: 0.9pt + gray-stroke, radius: 4pt) = {
+    rect((x, y), (x + w, y + h), radius: radius, fill: fill, stroke: stroke)
+    content((x + w / 2, y + h / 2), body)
+  }
+  let wire(pts, color: ink, weight: 0.9pt, head: ">", dash: none) = line(
+    ..pts,
+    stroke: (paint: color, thickness: weight, dash: dash),
+    mark: if head == none { none } else { (end: head, fill: color) },
+  )
+
+  // 32-bit address decomposition
+  content((33, 164), anchor: "south", text(size: 8.5pt, weight: "bold", fill: warm)[32-bit Address])
+  rect((-4, 44), (70, 158), radius: 5pt, fill: none, stroke: (paint: gray-stroke, thickness: 0.7pt, dash: "dashed"))
+  cell(0, 124, 66, 30, align(center)[*Tag* (19b) \ #text(size: 8pt, font: mono, fill: warm)[[31:13]]], fill: warm-soft, stroke: 1.1pt + warm, radius: 3pt)
+  cell(0, 86, 66, 30, align(center)[*Index* (9b) \ #text(size: 8pt, font: mono, fill: teal)[[12:4]]], fill: teal-soft, stroke: 1.1pt + teal, radius: 3pt)
+  cell(0, 48, 66, 28, align(center)[*Off* (4b) \ #text(size: 8pt, font: mono, fill: luma(85))[[3:0]]], fill: gray-fill, stroke: 0.9pt + gray-stroke, radius: 3pt)
+
+  // cache ways
+  cell(100, 96, 112, 34, align(center)[*Way 0* #text(size: 8pt, fill: luma(85))[(512 sets)] \ #text(size: 8pt)[V | Tag (19b) | 16 B]], fill: teal-tint, stroke: 1.1pt + teal)
+  cell(100, 40, 112, 34, align(center)[*Way 1* #text(size: 8pt, fill: luma(85))[(512 sets)] \ #text(size: 8pt)[V | Tag (19b) | 16 B]], fill: teal-tint, stroke: 1.1pt + teal)
+
+  // comparators, OR, hit/miss
+  cell(254, 96, 76, 34, align(center)[*Cmp0 & V0* \ #text(size: 8pt, fill: warm)[Tag == Tag0]], fill: warm-soft, stroke: 1.1pt + warm)
+  cell(254, 40, 76, 34, align(center)[*Cmp1 & V1* \ #text(size: 8pt, fill: warm)[Tag == Tag1]], fill: warm-soft, stroke: 1.1pt + warm)
+  rect((344, 71), (378, 99), radius: 14pt, fill: gray-fill, stroke: 1.1pt + ink)
+  content((361, 85), [*OR*])
+  cell(390, 68, 80, 34, align(center)[*Hit / Miss* \ #text(size: 8pt, fill: coral)[1 = Hit, 0 = Miss]], fill: coral-soft, stroke: 1.2pt + coral, radius: 5pt)
+
+  // off annotation
+  rect((0, 10), (118, 30), radius: 3pt, fill: gray-fill, stroke: (paint: gray-stroke, thickness: 0.7pt, dash: "dashed"))
+  content((59, 20), text(size: 8pt, fill: luma(80))[Selects byte/word in 16 B block])
+
+  // index fan-out to both ways
+  wire(((66, 101), (82, 101)), color: teal, weight: 1.3pt, head: none)
+  wire(((82, 101), (82, 113), (100, 113)), color: teal, weight: 1.3pt)
+  wire(((82, 101), (82, 57), (100, 57)), color: teal, weight: 1.3pt)
+  circle((82, 101), radius: 1.5pt, fill: teal, stroke: none)
+
+  // tag bus to both comparators
+  wire(((66, 139), (292, 139), (292, 130)), color: warm, weight: 1.2pt)
+  wire(((244, 139), (244, 85), (292, 85), (292, 74)), color: warm, weight: 1.2pt)
+  circle((244, 139), radius: 1.5pt, fill: warm, stroke: none)
+  content((176, 144), anchor: "south", text(size: 8pt, weight: "bold", fill: warm)[Tag (19b)])
+
+  // ways into comparators
+  wire(((212, 113), (254, 113)), color: ink, weight: 1pt)
+  wire(((212, 57), (254, 57)), color: ink, weight: 1pt)
+  content((228, 119.5), anchor: "south", text(size: 8pt, fill: ink)[V0, Tag])
+  content((228, 63.5), anchor: "south", text(size: 8pt, fill: ink)[V1, Tag])
+
+  // off annotation lead
+  wire(((33, 48), (33, 30)), color: gray-stroke, weight: 0.9pt, dash: "dashed")
+
+  // comparator outputs into OR, then hit/miss
+  wire(((330, 113), (336, 113), (336, 92), (346, 92)), color: teal, weight: 1.2pt)
+  wire(((330, 57), (336, 57), (336, 78), (346, 78)), color: teal, weight: 1.2pt)
+  wire(((378, 85), (390, 85)), color: coral, weight: 1.3pt)
+})
 #+END_SRC
 
 ** LRU replacement and 1-way vs 2-way conflict relief
@@ -189,7 +447,7 @@ hardware picks a victim way using *LRU* (Least
 Recently Used):
 
 - 2-way needs 1 LRU bit per set; 4-way tracks recency order (or 3-bit tree pseudo-LRU) to evict the oldest way.
-- On word sequence =0, 1, 8, 0, 1, 9, 8, 0= in an 8-block cache: direct-mapped thrashes set =0= (~1/8 = 12.5%~ hits, 3 conflict misses), while 2-way (4 sets x 2 ways) keeps =0= and =8= together in set =0= (~4/8 = 50.0%~ hits, 0 conflict misses).
+- On word sequence =0, 1, 8, 0, 1, 9, 8, 0= in an 8-block cache: direct-mapped thrashes set =0= ($1/8 = 12.5%$ hits, 3 conflict misses), while 2-way (4 sets x 2 ways) keeps =0= and =8= together in set =0= ($4/8 = 50.0%$ hits, 0 conflict misses).
 
 | Word addr | 1-way (8 sets) | 2-way (4 sets x 2) |
 |---+---+---|
@@ -214,8 +472,10 @@ Recently Used):
 Average Memory Access Time (*AMAT*) measures
 expected latency per memory access:
 
-- Single-level AMAT: ~AMAT = Hit_Time + Miss_Rate * Miss_Penalty~. With ~1~, ~4%~, ~100~: ~AMAT = 1 + 0.04 * 100 = 5 cycles~.
-- Two-level AMAT: ~Hit_L1 + MR_L1 * (Hit_L2 + MR_L2_local * Pen_DRAM)~. With ~1~, ~4%~, ~10~, ~25%~, ~100~: ~AMAT = 2.4 cycles~.
+$$ "AMAT" = "Hit Time" + "Miss Rate" times "Miss Penalty" $$
+
+- Single-level example: with $1$ cycle hit, $4%$ miss rate, and 100-cycle penalty, $"AMAT" = 1 + 0.04 times 100 = 5$ cycles.
+- Two-level AMAT: $"Hit"_(L 1) + "MR"_(L 1) times ("Hit"_(L 2) + "MR"_(L 2,"local") times "Pen"_"DRAM")$. With $1$, $4%$, $10$, $25%$, $100$: $"AMAT" = 2.4$ cycles.
 
 Real MIPS pipelines split L1 into separate
 *I-cache* and *D-cache* units. Every instruction
@@ -223,10 +483,10 @@ fetches from I-cache (frequency =1.0=), while
 only loads and stores access D-cache (frequency
 ~Mem_Insn_Freq~):
 
-- Formula: ~CPI_actual = CPI_base + (I_miss * Pen) + (Mem_Freq * D_miss * Pen)~.
-- P&H Section 5.3 example: ~CPI_base = 2.0~, ~I_miss = 2%~, ~D_miss = 4%~, ~36%~ loads/stores, ~Pen = 100 cycles~.
-- I-cache stalls: ~0.02 * 100 = 2.00~; D-cache stalls: ~0.36 * 0.04 * 100 = 1.44~.
-- Total: ~CPI_actual = 2.0 + 2.0 + 1.44 = 5.44~, slowing the CPU by ~5.44 / 2.0 = 2.72x~ vs ideal memory.
+$$ "CPI"_"actual" = "CPI"_"base" + ("MR"_I times "Pen") + (f_"mem" times "MR"_D times "Pen") $$
+- P&H Section 5.3 example: $"CPI"_"base" = 2.0$, $"I_miss" = 2%$, $"D_miss" = 4%$, ~36%~ loads/stores, $"Pen" = 100 "cycles"$.
+- I-cache stalls: $0.02 times 100 = 2.00$; D-cache stalls: $0.36 times 0.04 times 100 = 1.44$.
+- Total: $"CPI"_"actual" = 2.0 + 2.0 + 1.44 = 5.44$, slowing the CPU by $5.44 / 2.0 = 2.72 "x"$ vs ideal memory.
 
 * Finals-gym self-check in MIPS
 
@@ -325,13 +585,13 @@ hex, and decode =0xC1A80000=.
 
 | Format | Bits | Range | Overflow / special |
 |---+---+---+---|
-| Unsigned | n | ~0..2^n-1~ | Carry out of MSB |
-| 2'sC | n | ~-2^(n-1)..2^(n-1)-1~ | Same signs -> opp sign |
+| Unsigned | n | $0..2^n-1$ | Carry out of MSB |
+| 2'sC | n | $-2^(n-1)..2^(n-1)-1$ | Same signs -> opp sign |
 | IEEE 754 | 32 | 1 s, 8 e, 23 f | ~E=0~ zero, ~E=255~ Inf |
 
-- 8-bit 2'sC of =-45=: ~45 = 00101101~, invert ~11010010~, +1 -> ~11010011~ (=0xD3=).
-- IEEE 754 =-45.75=: ~S=1~, ~45.75 = 1.0110111 * 2^5~, ~E = 132 (10000100)~, ~F = 01101110...~ -> =0xC2370000=.
-- Decode =0xC1A80000=: ~S=1~, ~E = 131 (e=4)~, ~F = 0101_2 = 0.3125~ -> ~-1.3125 * 16 = -21.0~.
+- 8-bit 2'sC of =-45=: $45 = 00101101$, invert ~11010010~, +1 -> ~11010011~ (=0xD3=).
+- IEEE 754 =-45.75=: ~S=1~, $45.75 = 1.0110111 times 2^5$, $E = 132 (10000100)$, ~F = 01101110...~ -> =0xC2370000=.
+- Decode =0xC1A80000=: ~S=1~, $E = 131 (e=4)$, ~F = 0101_2 = 0.3125~ -> $-1.3125 times 16 = -21.0$.
 
 ** Shape 2: Encode and decode (10 minutes)
 
@@ -359,7 +619,7 @@ Review: [[file:procedures-and-the-stack.org][Procedures, Stack Frames, and Recur
 
 Drill prompt: =sum_down(n)= pushes a 12-byte
 frame (=$ra=, =$s0=, =$a0=), returns =0= if
-~n == 0~, else ~n + sum_down(n - 1)~. Trace
+~n == 0~, else $n + "sum_down"(n - 1)$. Trace
 =sum_down(3)= from ~$sp = 0x7fffeffc~.
 
 | Step | Event | =$sp= after | =$ra= | =$a0= | =$v0= |
@@ -405,27 +665,91 @@ Pipeline drill: =lw $t0, 0($s0)=,
 =sw $t3, 4($s0)=. Forwarding handles =add= to
 =sub= and =sub= to =sw= (0 stalls), while =lw=
 to =add= is a *load-use hazard* costing 1 stall:
-~5 + (4 - 1) + 1 = 9 cycles~.
+$5 + (4 - 1) + 1 = 9 "cycles"$.
 
 - Control hazards: under predict-not-taken, moving branch comparison from MEM to ID cuts misprediction flush cost from 3 bubbles to 1 bubble.
 
 #+NAME: pipeline-hazard-diagram
-#+BEGIN_SRC diagram
-Cycle:             1   2   3   4   5   6   7   8   9
-lw  $t0, 0($s0)   IF  ID  EX  ME  WB
-add $t1, $t0, $t2     IF  ID  **  EX  ME  WB  (MEM->EX, 1 stall)
-sub $t3, $t1, $t4         IF  **  ID  EX  ME  WB  (EX->EX)
-sw  $t3, 4($s0)               --  IF  ID  EX  ME  WB  (EX->EX)
+#+CAPTION: Finals-gym 9-cycle pipeline timing check for a load-use hazard (`lw $t0, 0($s0)` followed by `add $t1, $t0, $t2`).
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+#let m(s, size: 8pt) = text(s, font: mono, size: size)
+
+#let stg(txt, bg: teal-soft, fg: teal, bold: false) = table.cell(
+  fill: bg,
+  align: center + horizon,
+  text(fill: fg, weight: if bold { "bold" } else { "regular" })[#txt],
+)
+
+#stack(
+  spacing: 10pt,
+  align(center)[
+    #table(
+      columns: (auto, ..((28pt,) * 9)),
+      align: (left + horizon, ..((center + horizon,) * 9)),
+      stroke: 0.5pt + muted,
+      inset: (x: 4pt, y: 5pt),
+      table.header(
+        table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Finals-Gym Sequence]),
+        ..range(1, 10).map(c => table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[C#c])),
+      ),
+      [#m("lw $t0, 0($s0)")],
+      stg[IF], stg[ID], stg[EX],
+      stg([MEM], bg: teal-bg, fg: teal, bold: true),
+      stg[WB], [], [], [], [],
+
+      [#m("add $t1, $t0, $t2")],
+      [], stg[IF], stg[ID],
+      stg([stall], bg: coral-bg, fg: coral, bold: true),
+      stg([EX], bg: teal-bg, fg: teal, bold: true),
+      stg[MEM], stg[WB], [], [],
+
+      [Next inst 1],
+      [], [], stg[IF],
+      stg([IF\*], bg: brown-bg, fg: brown),
+      stg[ID], stg[EX], stg[MEM], stg[WB], [],
+
+      [Next inst 2],
+      [], [], [], [],
+      stg[IF], stg[ID], stg[EX], stg[MEM], stg[WB],
+    )
+  ],
+  align(center)[
+    #block(
+      width: 420pt,
+      fill: teal-soft,
+      stroke: 0.8pt + teal,
+      radius: 4pt,
+      inset: (x: 8pt, y: 5pt),
+    )[
+      #align(left)[
+        #text(weight: "bold", fill: teal)[Hazard check:]
+        #m("1") mandatory stall cycle in C4 (#m("stall")), then #m("MEM → EX") bypass (#m("ForwardA = 01")) delivers #m("$t0") at the start of C5; the 2-instruction pair finishes in #m("7") cycles (instead of #m("6")).
+      ]
+    ]
+  ]
+)
 #+END_SRC
 
 ** Shape 5: Evaluate performance and cache (15 minutes)
 
 Review: [[file:performance-and-amdahl.org][CPU Performance, CPI, and Amdahl's Law]].
 
-- Weighted CPI: 40% ALU (1), 25% load (5), 15% store (4), 20% branch (3) -> ~CPI = 0.40 + 1.25 + 0.60 + 0.60 = 2.85~.
-- Two CPUs (same IC): A (2.0 GHz, CPI 1.6) vs B (3.0 GHz, CPI 2.2) -> ~Time_A / Time_B = 0.80 / 0.7333 = 1.09x~ (B is 9% faster).
-- Amdahl ceiling: loads take 40% of runtime; infinite load speedup caps overall speedup at ~1 / (1 - 0.40) = 1.67x~.
-- Cache + AMAT: 32 KiB direct-mapped, 64B blocks -> 512 sets, ~off=6, idx=9, tag=17~; ~Hit=1, MR=2%, Pen=80~ -> ~AMAT = 2.6 cyc~.
+- Weighted CPI: 40% ALU (1), 25% load (5), 15% store (4), 20% branch (3) -> $"CPI" = 0.40 + 1.25 + 0.60 + 0.60 = 2.85$.
+- Two CPUs (same IC): A (2.0 GHz, CPI 1.6) vs B (3.0 GHz, CPI 2.2) -> $"Time"_A / "Time"_B = 0.80 / 0.7333 = 1.09 "x"$ (B is 9% faster).
+- Amdahl ceiling: loads take 40% of runtime; infinite load speedup caps overall speedup at $1 / (1 - 0.40) = 1.67 "x"$.
+- Cache + AMAT: 32 KiB direct-mapped, 64B blocks -> 512 sets, ~off=6, idx=9, tag=17~; ~Hit=1, MR=2%, Pen=80~ -> $"AMAT" = 2.6 "cyc"$.
 
 ** Rapid-fire 8-question mock mini-final
 
@@ -442,14 +766,14 @@ notes, then open the solution fold to check your answers:
 - Split I/D cache: ~CPI_base=1.5, I_miss=1%, D_miss=5%, 30% mem, Pen=60~. ~CPI_actual~?
 
 #+BEGIN_SOLUTION
-- *Q1:* ~S=0, E=131 (e=4), F=0111_2=0.4375~ -> ~+1.4375 * 16 = +23.0~.
+- *Q1:* ~S=0, E=131 (e=4), F=0111_2=0.4375~ -> $+1.4375 times 16 = +23.0$.
 - *Q2:* ~op=8, rs=16, rt=9, imm=0xFFFC~ -> =0x2209FFFC=.
 - *Q3:* ~0x7fffeffc - 0x50 = 0x7fffefac~.
 - *Q4:* =lw= breaks (writes ALU address instead of memory data); R, =sw=, =beq= work.
-- *Q5:* ~5 + (6 - 1) + 2 = 12 cycles~.
-- *Q6:* ~1 / (0.50 + 0.50 / 5) = 1.67x~.
+- *Q5:* $5 + (6 - 1) + 2 = 12 "cycles"$.
+- *Q6:* $1 / (0.50 + 0.50 / 5) = 1.67 "x"$.
 - *Q7:* 2048 blocks, 512 sets -> ~tag=18, idx=9, off=5~.
-- *Q8:* ~1.5 + 0.6 + 0.9 = 3.0~ (2.0x slower).
+- *Q8:* $1.5 + 0.6 + 0.9 = 3.0$ (2.0x slower).
 #+END_SOLUTION
 
 ** Pacing a 120-minute final
@@ -470,8 +794,8 @@ everything else cleanly from invariants.
 | Opcodes: R=0, j=2, jal=3, beq=4, bne=5, addi=8, lw=35, sw=43 | Full 32-bit machine word |
 | Branch: ~target = (PC + 4) + 4 * imm~ | Backward 16-bit 2'sC offset |
 | Single-cycle 9-signal control table | Instructions broken by faults |
-| ~CPU_Time = IC * CPI * Clock_Period~ | Speedup and Amdahl ceiling |
-| ~AMAT = Hit_Time + Miss_Rate * Pen~ | Split I/D-cache ~CPI_actual~ |
+| $"CPU_""Time" = "IC" times "CPI" times "Clock_Period"$ | Speedup and Amdahl ceiling |
+| $"AMAT" = "Hit"_"Time" + "Miss"_"Rate" times "Pen"$ | Split I/D-cache ~CPI_actual~ |
 | ~tag = 32 - index - offset~ | Total SRAM bits (V, D, tag, data) |
 
 * Common traps

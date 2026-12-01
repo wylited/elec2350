@@ -3,9 +3,83 @@
 
 MIPS is a load/store architecture. Arithmetic, shift, and logic instructions operate only on the 32 registers in the register file; every read from or write to main memory passes through an explicit load or store instruction. This guide covers how MIPS addresses bytes and words, why word indices scale by 4, how sub-word loads handle sign extension, why unaligned accesses trap, how C compilers pad structs, how big-endian and little-endian lay out bytes, how byte-stride string loops work, and how to count memory accesses on exams.
 
+* What actually matters
+
+- *Endianness only changes byte order in memory, never register bit order:* storing =0x12345678= at =0x10010000= places =0x12= at =0x10010000= on Big-Endian machines and =0x78= at =0x10010000= on Little-Endian machines (such as x86 and SPIM/MARS), while arithmetic inside registers from [[mips-isa-and-arithmetic]] always keeps the MSB at bit 31.
+- *Sub-word loads choose between sign- and zero-extension:* =lb=/=lh= replicate the loaded sign bit across the upper register bits for signed values from [[number-systems-and-twos-complement]], whereas =lbu=/=lhu= zero-fill the upper bits for unsigned bytes, characters, and bitmasks.
+- *Alignment dictates both hardware traps and C struct size:* MIPS requires word accesses (=lw=/=sw=) at addresses divisible by 4 and halfwords (=lh=/=sh=) at multiples of 2; C compilers insert padding bytes to satisfy these rules, directly affecting stack layouts in [[procedures-and-the-stack]] and cache density in [[memory-hierarchy-and-finals-gym]].
+
+#+NAME: fig-endianness-byte-lanes
+#+CAPTION: Big-endian vs. little-endian byte placement for 0x12345678 at 0x10010000..0x10010003.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-pale = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let terra = rgb("#C2553F")
+#let terra-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+#let m(s, size: 8pt) = text(s, font: mono, size: size)
+
+#text(weight: "bold", size: 10pt, fill: teal)[32-Bit Word #m("0x12345678", size: 10pt) Stored at #m("0x10010000..0x10010003", size: 10pt)]
+#v(4pt)
+#text(size: 8pt, fill: muted)[MSB = #m("0x12") (most significant byte), LSB = #m("0x78") (least significant byte)]
+#v(6pt)
+
+#let bytecell(off, hex, role, role-c, fill-c, stroke-c) = rect(width: 100%, fill: fill-c, stroke: 0.8pt + stroke-c, radius: 3pt, inset: 5pt)[
+  #align(center)[
+    #text(size: 8pt, fill: muted)[#m("+" + off, size: 8pt)] \
+    #text(size: 9pt, fill: luma(35))[#m(hex, size: 9pt)] \
+    #text(size: 8pt, fill: role-c)[#role]
+  ]
+]
+
+#grid(
+  columns: (228pt, 228pt),
+  gutter: 12pt,
+  rect(width: 100%, fill: teal-pale, stroke: 0.9pt + teal, radius: 4pt, inset: 8pt)[
+    #text(weight: "bold", fill: teal)[Big-Endian (MSB at lowest address)]
+    #v(6pt)
+    #align(center)[
+      #grid(
+        columns: (50pt, 50pt, 50pt, 50pt),
+        gutter: 3pt,
+        bytecell("0", "0x12", "MSB", terra, terra-bg, terra),
+        bytecell("1", "0x34", "byte 2", muted, white, teal),
+        bytecell("2", "0x56", "byte 1", muted, white, teal),
+        bytecell("3", "0x78", "LSB", teal, teal-bg, teal),
+      )
+    ]
+    #v(4pt)
+    #align(center)[#text(size: 8pt, fill: muted)[#m("0x10010000", size: 8pt) → #m("0x10010003", size: 8pt)]]
+  ],
+  rect(width: 100%, fill: brown-bg, stroke: 0.9pt + brown, radius: 4pt, inset: 8pt)[
+    #text(weight: "bold", fill: brown)[Little-Endian (LSB at lowest address)]
+    #v(6pt)
+    #align(center)[
+      #grid(
+        columns: (50pt, 50pt, 50pt, 50pt),
+        gutter: 3pt,
+        bytecell("0", "0x78", "LSB", teal, teal-bg, teal),
+        bytecell("1", "0x56", "byte 1", muted, white, brown),
+        bytecell("2", "0x34", "byte 2", muted, white, brown),
+        bytecell("3", "0x12", "MSB", terra, terra-bg, terra),
+      )
+    ]
+    #v(4pt)
+    #align(center)[#text(size: 8pt, fill: muted)[#m("0x10010000", size: 8pt) → #m("0x10010003", size: 8pt)]]
+  ],
+)
+#+END_SRC
+
 * Flat byte-addressed memory and the MIPS address space
 
-Main memory in MIPS32 is a flat array of bytes indexed by 32-bit unsigned addresses, giving =2^32= distinct byte locations (4 GiB) from =0x00000000= to =0xFFFFFFFF=. Each address names one 8-bit byte. Because a MIPS register and a MIPS machine instruction are each 32 bits wide (4 bytes), a 32-bit *word* spans four consecutive byte addresses, and consecutive words sit 4 bytes apart: =0, 4, 8, 12, ...=.
+Main memory in MIPS32 is a flat array of bytes indexed by 32-bit unsigned addresses, giving $2^32$ distinct byte locations (4 GiB) from =0x00000000= to =0xFFFFFFFF=. Each address names one 8-bit byte. Because a MIPS register and a MIPS machine instruction are each 32 bits wide (4 bytes), a 32-bit *word* spans four consecutive byte addresses, and consecutive words sit 4 bytes apart: =0, 4, 8, 12, ...=.
 
 | Data unit | Width (bits) | Width (bytes) | Address step between neighbors |
 |-----------+--------------+---------------+--------------------------------|
@@ -15,26 +89,81 @@ Main memory in MIPS32 is a flat array of bytes indexed by 32-bit unsigned addres
 
 MIPS software conventions divide the 4 GiB space into fixed regions so code, static variables, dynamic allocations, and call frames do not collide.
 
-#+NAME: mips-memory-map
-#+BEGIN_SRC diagram
-0xFFFF_FFFF +--------------------------------------------------+
-            | Reserved / OS kernel                             |
-0x8000_0000 +--------------------------------------------------+
-0x7FFF_EFFC | Stack ($sp starts here, grows down)              |
-            |                  |                               |
-            |                  v                               |
-            |                                                  |
-            |                  ^                               |
-            |                  |                               |
-            | Dynamic data / Heap (grows up)                   |
-            +--------------------------------------------------+
-0x1001_0000 | Static data (.data: globals, arrays, strings)    |
-0x1000_8000 |   $gp points here (middle of static data)        |
-0x1000_0000 +--------------------------------------------------+
-0x0040_0000 | Text (.text: machine instructions)               |
-            +--------------------------------------------------+
-0x0000_0000 | Reserved                                         |
-            +--------------------------------------------------+
+#+CAPTION: MIPS32 virtual address space layout showing segment boundaries and Stack / Heap growth directions.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-bg = luma(245)
+#let mono = "DejaVu Sans Mono"
+#let m(s, size: 8pt) = text(s, font: mono, size: size)
+
+#let addr(y, a) = {
+  place(top + right, dx: -11pt, dy: y - 4.5pt)[#text(size: 8pt, font: mono, fill: luma(60))[#a]]
+  place(top + right, dx: 0pt, dy: y - 0.35pt)[#line(length: 8pt, stroke: 0.7pt + gray-stroke)]
+}
+
+#let dstroke = (paint: gray-stroke, thickness: 0.9pt, dash: "dashed")
+
+#let seg(title, sub, fill-c, stroke-c) = rect(
+  width: 100%, height: 100%, fill: fill-c, stroke: 1pt + stroke-c,
+)[
+  #align(center + horizon)[
+    #text(weight: "bold", fill: stroke-c)[#title]
+    #linebreak()
+    #text(size: 8pt, fill: luma(80))[#sub]
+  ]
+]
+
+#grid(
+  columns: (62pt, 204pt, 146pt),
+  column-gutter: (0pt, 10pt),
+  rows: (16pt, 56pt, 54pt, 46pt, 40pt, 40pt, 30pt, 16pt),
+  // top caption
+  [],
+  grid.cell(colspan: 1, align: center + horizon)[#text(size: 8pt, fill: luma(110), weight: "semibold")[HIGH ADDRESSES (USER SPACE)]],
+  [],
+  // address labels spanning all six segments
+  grid.cell(rowspan: 6)[
+    #addr(0pt, "0x7FFFEFFC")
+    #addr(156pt, "0x10010000")
+    #addr(196pt, "0x00400000")
+    #addr(266pt, "0x00000000")
+  ],
+  seg([Stack], [↓ grows downward (frames, saved regs)], coral-bg, coral),
+  align(left + horizon)[#text(size: 8pt)[Initial #m("$sp") pointer; decremented on #box[#m("addi $sp, $sp, -N")]]],
+  grid.cell[
+    #place(top + left)[#rect(width: 100%, height: 100%, fill: white, stroke: none)]
+    #place(top + left)[#line(angle: 90deg, length: 54pt, stroke: dstroke)]
+    #place(top + right)[#line(angle: 90deg, length: 54pt, stroke: dstroke)]
+    #align(center + horizon)[
+      #text(weight: "bold", fill: gray-stroke)[Free Space]
+      #linebreak()
+      #text(size: 8pt, fill: luma(80))[↓ unallocated virtual memory ↑]
+    ]
+  ],
+  align(left + horizon)[#text(size: 8pt)[Shared gap prevents Stack/Heap collision]],
+  seg([Heap (Dynamic Data)], [↑ grows upward (#m("malloc") / #m("sbrk"))], warm-bg, warm),
+  align(left + horizon)[#text(size: 8pt)[Managed at runtime by allocator]],
+  seg([Static Data (#m(".data"))], [Globals & static arrays], teal-soft, teal),
+  align(left + horizon)[#text(size: 8pt)[Addressed via #m("$gp") (#m("0x10008000"))]],
+  seg([Text (#m(".text"))], [Executable MIPS machine code], teal-bg, teal),
+  align(left + horizon)[#text(size: 8pt)[Read-only instructions fetched via #m("PC")]],
+  seg([Reserved], [OS & hardware vectors], gray-bg, gray-stroke),
+  align(left + horizon)[#text(size: 8pt)[Inaccessible to user-mode programs]],
+  // bottom caption
+  [],
+  grid.cell(colspan: 1, align: center + horizon)[#text(size: 8pt, fill: luma(110), weight: "semibold")[LOW ADDRESSES]],
+  [],
+)
 #+END_SRC
 
 - *Text segment* (=0x00400000=): holds assembled machine instructions from =.text=. Every instruction is 4 bytes wide, so the program counter =PC= advances by 4 on sequential execution.
@@ -48,14 +177,14 @@ MIPS software conventions divide the 4 GiB space into fixed regions so code, sta
 
 Both =lw= (load word) and =sw= (store word) are I-type instructions that transfer 32 bits between a register and memory using base-plus-offset addressing:
 
-- =lw $rt, offset($rs)= reads the 4-byte word at ~EA = $rs + sign_ext(offset16)~ into =$rt=.
-- =sw $rt, offset($rs)= writes the 32-bit value in =$rt= into the 4-byte word at ~EA = $rs + sign_ext(offset16)~.
+- =lw ~rt, offset(~rs)= reads the 4-byte word at ~EA = ~rs + sign_ext(offset16)~ into =~rt=.
+- =sw ~rt, offset(~rs)= writes the 32-bit value in =~rt= into the 4-byte word at ~EA = ~rs + sign_ext(offset16)~.
 
 The 16-bit immediate =offset16= is signed (range =-32768= to =+32767= bytes) and is always a *byte* offset, never a word index. Watch the operand order on =sw=: unlike ALU instructions where the first operand is the destination, the first operand of =sw= is the *source register* whose value is written to memory. Writing =sw $t1, 8($t0)= copies =$t1= into =Mem[$t0 + 8]=, not the reverse.
 
 ** HW1 Q1(b) exact worked array problem
 
-Consider the HW1 Q1(b) setup: a 32-bit integer array =A= starts at ~A[0] = 0x2C~ (held in base register =$t0=), with adjacent variables ~b = 0x30~ and ~sum = 0x54~. Translate ~sum = A[2] - A[6] + 42~ into MIPS.
+Consider the HW1 Q1(b) setup: a 32-bit integer array =A= starts at ~A[0] = 0x2C~ (held in base register =$t0=), with adjacent variables ~b = 0x30~ and ~sum = 0x54~. Translate $sum = A[2] - A[6] + 42$ into MIPS.
 
 Because each word is 4 bytes wide, multiply every array index by 4 to obtain its byte offset from =$t0=:
 
@@ -63,8 +192,8 @@ Because each word is 4 bytes wide, multiply every array index by 4 to obtain its
 |----------+-------+------------------------+------------------+--------------|
 | =A[0]=   | 0     | 0                      | =0x2C=           | =0($t0)=     |
 | =b=      | -     | 4                      | =0x30=           | =4($t0)=     |
-| =A[2]=   | 2     | ~2 * 4 = 8~            | ~0x2C + 8 = 0x34~ | =8($t0)=    |
-| =A[6]=   | 6     | ~6 * 4 = 24~           | ~0x2C + 24 = 0x44~ | =24($t0)=  |
+| =A[2]=   | 2     | $2 times 4 = 8$            | ~0x2C + 8 = 0x34~ | =8($t0)=    |
+| =A[6]=   | 6     | $6 times 4 = 24$           | ~0x2C + 24 = 0x44~ | =24($t0)=  |
 | =sum=    | -     | ~0x54 - 0x2C = 40~     | =0x54=           | =40($t0)=    |
 
 The 4-instruction core computation loads =A[2]= from =8($t0)= and =A[6]= from =24($t0)=, subtracts them, and adds =42=:
@@ -81,7 +210,7 @@ If the problem also asks you to write =sum= back into memory at address =0x54= (
 
 ** Constant offsets and runtime scaling with sll
 
-When an index is a compile-time constant such as =A[2]= or =A[6]=, multiply by 4 yourself and place the byte offset in the immediate field (=8($s0)=, =24($s0)=). When an index =i= lives in a register such as =$s2= at runtime, shift left by 2 bits with =sll $t0, $s2, 2= (multiplying by ~2^2 = 4~), add the byte offset to the base address with =addu $t1, $s0, $t0=, and dereference =0($t1)=.
+When an index is a compile-time constant such as =A[2]= or =A[6]=, multiply by 4 yourself and place the byte offset in the immediate field (=8($s0)=, =24($s0)=). When an index =i= lives in a register such as =$s2= at runtime, shift left by 2 bits with =sll $t0, $s2, 2= (multiplying by $2^2 = 4$), add the byte offset to the base address with =addu $t1, $s0, $t0=, and dereference =0($t1)=.
 
 The runnable program below computes ~sum = A[2] - A[6] + 42~ over a 7-word array in =.data=, then swaps =A[0]= and =A[1]= in memory. After running it, inspect the =.data= hexdump panel at =0x10010000= to verify that the first two words swapped from =10, 20= (=0x0000000A, 0x00000014=) to =20, 10=.
 
@@ -132,7 +261,7 @@ main:
 #+RESULTS:
 : 80 20 10
 
-When an index changes on every iteration of a loop, scale the loop index with =sll= by 2 before adding to the base register. The block below sums five 32-bit words (~3 + 7 + 11 + 15 + 19 = 55~).
+When an index changes on every iteration of a loop, scale the loop index with =sll= by 2 before adding to the base register. The block below sums five 32-bit words ($3 + 7 + 11 + 15 + 19 = 55$).
 
 #+NAME: scaled-array-sum
 #+BEGIN_SRC mips
@@ -172,14 +301,84 @@ done:
 
 * Sub-word loads and stores
 
+#+NAME: fig-subword-loads
+#+CAPTION: How lb, lbu, lh, and lhu sign- or zero-extend sub-word memory values into a 32-bit register.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-pale = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let terra = rgb("#C2553F")
+#let terra-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+#let M(s) = text(s, font: mono, size: 8.5pt)
+
+#text(weight: "bold", size: 10pt, fill: teal)[How Sub-Word Loads Fill a 32-Bit Register]
+#v(8pt)
+
+#let hdr(s) = text(size: 8pt, fill: muted)[#s]
+#let bin(fill-c, stroke-c, body) = rect(width: 100%, fill: fill-c, stroke: 0.7pt + stroke-c, radius: 2pt, inset: 4pt)[#align(center)[#M(body)]]
+#let val(hex, dec) = [#M(hex) #text(size: 8pt, fill: muted)[(#dec)]]
+
+#grid(
+  columns: (auto, 56pt, 56pt, 56pt, 56pt, auto),
+  gutter: 4pt,
+  align: horizon,
+  // header
+  hdr[Instruction],
+  align(center)[#hdr[Bits 31..24]],
+  align(center)[#hdr[Bits 23..16]],
+  align(center)[#hdr[Bits 15..8]],
+  align(center)[#hdr[Bits 7..0]],
+  hdr[Register Value],
+
+  // lb
+  text(weight: "bold", fill: terra)[#M("lb") #M("(0x80)")],
+  bin(terra-bg, terra, "0xFF"),
+  bin(terra-bg, terra, "0xFF"),
+  bin(terra-bg, terra, "0xFF"),
+  bin(brown-bg, brown, "0x80"),
+  val("0xFFFFFF80", "-128"),
+
+  // lbu
+  text(weight: "bold", fill: teal)[#M("lbu") #M("(0x80)")],
+  bin(teal-pale, teal, "0x00"),
+  bin(teal-pale, teal, "0x00"),
+  bin(teal-pale, teal, "0x00"),
+  bin(brown-bg, brown, "0x80"),
+  val("0x00000080", "+128"),
+
+  // lh
+  text(weight: "bold", fill: terra)[#M("lh") #M("(0x8004)")],
+  bin(terra-bg, terra, "0xFF"),
+  bin(terra-bg, terra, "0xFF"),
+  bin(brown-bg, brown, "0x80"),
+  bin(brown-bg, brown, "0x04"),
+  val("0xFFFF8004", "-32764"),
+
+  // lhu
+  text(weight: "bold", fill: teal)[#M("lhu") #M("(0x8004)")],
+  bin(teal-pale, teal, "0x00"),
+  bin(teal-pale, teal, "0x00"),
+  bin(brown-bg, brown, "0x80"),
+  bin(brown-bg, brown, "0x04"),
+  val("0x00008004", "+32772"),
+)
+#+END_SRC
+
 Strings, pixel channels, and compact tables use 8-bit bytes or 16-bit halfwords rather than 32-bit words. Because every MIPS register is 32 bits wide, loading fewer than 32 bits requires filling the upper bits of the destination register. MIPS provides signed and unsigned variants for both byte and halfword loads:
 
-- =lb $rt, offset($rs)= loads 1 byte and *sign-extends* bit 7 into bits 31..8 (range =-128= to =+127=).
-- =lbu $rt, offset($rs)= loads 1 byte and *zero-extends* bits 31..8 with zeros (range =0= to =255=).
-- =lh $rt, offset($rs)= loads 2 bytes and *sign-extends* bit 15 into bits 31..16 (range =-32768= to =+32767=).
-- =lhu $rt, offset($rs)= loads 2 bytes and *zero-extends* bits 31..16 with zeros (range =0= to =65535=).
-- =sb $rt, offset($rs)= writes only the lowest 8 bits of =$rt= to memory; the upper 24 bits of =$rt= are ignored.
-- =sh $rt, offset($rs)= writes only the lowest 16 bits of =$rt= to memory; the upper 16 bits of =$rt= are ignored.
+- =lb ~rt, offset(~rs)= loads 1 byte and *sign-extends* bit 7 into bits 31..8 (range =-128= to =+127=).
+- =lbu ~rt, offset(~rs)= loads 1 byte and *zero-extends* bits 31..8 with zeros (range =0= to =255=).
+- =lh ~rt, offset(~rs)= loads 2 bytes and *sign-extends* bit 15 into bits 31..16 (range =-32768= to =+32767=).
+- =lhu ~rt, offset(~rs)= loads 2 bytes and *zero-extends* bits 31..16 with zeros (range =0= to =65535=).
+- =sb ~rt, offset(~rs)= writes only the lowest 8 bits of =~rt= to memory; the upper 24 bits of =~rt= are ignored.
+- =sh ~rt, offset(~rs)= writes only the lowest 16 bits of =~rt= to memory; the upper 16 bits of =~rt= are ignored.
 
 Signed and unsigned loads produce the exact same 32-bit register value whenever the top bit of the loaded item is =0= (for example, 7-bit ASCII characters =0x00= to =0x7F=). They diverge the moment bit 7 (for bytes) or bit 15 (for halfwords) is =1=:
 
@@ -224,7 +423,7 @@ In the =.data= segment, assembler directives lay out bytes sequentially starting
 
 Watch =.space= and =.byte= followed by manual word access: =.byte 1= followed immediately by =.space 16= places the buffer at an odd address (=0x10010001=). Inserting =.align 2= before a buffer guarantees a ~2^2 = 4=-byte boundary so =lw~ and =sw= will not trap.
 
-The short block below loads a word from =word0 + 1= (=0x10010001=), which ends in binary =01= and fails the mod-4 check. Running it triggers an unaligned word-load trap rather than producing output, so no output block is shown.
+The short block below loads a word from $"word"0 + 1$ (=0x10010001=), which ends in binary =01= and fails the mod-4 check. Running it triggers an unaligned word-load trap rather than producing output, so no output block is shown.
 
 #+NAME: unaligned-fault
 #+BEGIN_SRC mips
@@ -265,23 +464,116 @@ struct Good {
 };             /* sizeof(struct Good) == 8 */
 #+END_SRC
 
-#+NAME: struct-padding-diagram
-#+BEGIN_SRC diagram
-struct Bad (12 bytes: 7 payload + 5 padding)
-Offset:  0    1    2    3    4    5    6    7    8    9   10   11
-       +----+----+----+----+----+----+----+----+----+----+----+----+
-       | a  |pad |pad |pad |      b (int)      |c (short)|pad |pad |
-       +----+----+----+----+----+----+----+----+----+----+----+----+
-        ^                   ^                   ^                   ^
-        0                   4                   8                  12
+#+CAPTION: Byte-level memory layout comparing naive vs. alignment-reordered C struct definitions on a 32-bit MIPS architecture.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
 
-struct Good (8 bytes: 7 payload + 1 tail padding)
-Offset:  0    1    2    3    4    5    6    7
-       +----+----+----+----+----+----+----+----+
-       |      b (int)      |c (short)| a  |pad |
-       +----+----+----+----+----+----+----+----+
-        ^                   ^         ^         ^
-        0                   4         6         8
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-bg = luma(245)
+#let mono = "DejaVu Sans Mono"
+#let m(s, size: 8pt) = text(s, font: mono, size: size)
+
+#let col-w = 36pt
+#let gutter = 2pt
+#let span(n) = (col-w * n + gutter * (n - 1))
+#let W = span(12)
+
+#let idx-cells = range(12).map(i =>
+  grid.cell(fill: none, stroke: none)[
+    #align(center)[#text(size: 8pt, fill: luma(100))[#i]]
+  ]
+)
+
+#let pad-cell = grid.cell(fill: coral-bg, stroke: (paint: coral, thickness: 0.9pt, dash: "dashed"))[
+  #align(center + horizon)[#text(size: 8pt, fill: coral, weight: "semibold")[pad]]
+]
+
+#let badge(bg, fg, label) = box(
+  fill: bg,
+  stroke: 0.8pt + fg,
+  radius: 3pt,
+  inset: (x: 6pt, y: 2.5pt),
+)[#text(size: 8pt, fill: fg, weight: "bold")[#label]]
+
+#let hdr(left-text, badge-text, bg, fg) = block(width: W)[
+  #grid(
+    columns: (1fr, auto),
+    align: (left + horizon, right + horizon),
+    left-text,
+    badge(bg, fg, badge-text),
+  )
+]
+
+#let bcell(n, body, fill-c, stroke-c) = grid.cell(
+  colspan: n, fill: fill-c, stroke: 1pt + stroke-c, inset: 2pt,
+)[#align(center + horizon)[#body]]
+
+#let fld(s) = text(s, font: mono, size: 8.5pt)
+
+#stack(dir: ttb, spacing: 12pt,
+  // word boundaries
+  grid(
+    columns: (span(4), span(4), span(4)),
+    column-gutter: gutter,
+    ..range(3).map(w => rect(width: 100%, height: 18pt, fill: gray-bg, stroke: 0.6pt + gray-stroke, inset: 2pt)[
+      #align(center + horizon)[#text(size: 8pt, fill: luma(85), weight: "semibold")[Word #w (bytes #(w * 4)..#(w * 4 + 3))]]
+    ])
+  ),
+
+  stack(dir: ttb, spacing: 4pt,
+    hdr([Naive order: #m("struct { char a; int b; short c; }", size: 8.5pt)], [12 bytes (5B padding)], coral-bg, coral),
+    grid(
+      columns: (col-w,) * 12,
+      rows: (16pt, 34pt),
+      column-gutter: gutter,
+      align: center + horizon,
+      ..idx-cells,
+      bcell(1, [#fld("a") #linebreak() #m("char")], teal-bg, teal),
+      grid.cell(colspan: 3, fill: coral-bg, stroke: (paint: coral, thickness: 0.9pt, dash: "dashed"), inset: 2pt)[
+        #align(center + horizon)[#text(size: 8pt, fill: coral, weight: "semibold")[pad]]
+      ],
+      bcell(4, [#fld("b") #h(2pt) #m("(int, 4B — 4-byte aligned)")], warm-bg, warm),
+      bcell(2, [#fld("c") #linebreak() #m("short") (2B)], teal-soft, teal),
+      grid.cell(colspan: 2, fill: coral-bg, stroke: (paint: coral, thickness: 0.9pt, dash: "dashed"), inset: 2pt)[
+        #align(center + horizon)[#text(size: 8pt, fill: coral, weight: "semibold")[pad]]
+      ],
+    )
+  ),
+
+  stack(dir: ttb, spacing: 4pt,
+    hdr([Reordered (largest first): #m("struct { int b; short c; char a; }", size: 8.5pt)], [8 bytes (1B padding — 33% smaller)], teal-bg, teal),
+    grid(
+      columns: (col-w,) * 12,
+      rows: (16pt, 34pt),
+      column-gutter: gutter,
+      align: center + horizon,
+      ..idx-cells,
+      bcell(4, [#fld("b") #h(2pt) #m("(int, 4B — offset 0)")], warm-bg, warm),
+      bcell(2, [#fld("c") #linebreak() #m("short") (2B)], teal-soft, teal),
+      bcell(1, [#fld("a") #linebreak() #m("char")], teal-bg, teal),
+      pad-cell,
+      grid.cell(colspan: 4, fill: luma(250), stroke: (paint: gray-stroke, thickness: 0.8pt, dash: "dotted"), inset: 2pt)[
+        #align(center + horizon)[#text(size: 8pt, fill: luma(110), style: "italic")[4 bytes saved per struct instance]]
+      ],
+    )
+  ),
+
+  align(center)[
+    #stack(dir: ltr, spacing: 16pt,
+      [#box(width: 10pt, height: 10pt, fill: warm-bg, stroke: 0.9pt + warm, baseline: 1.5pt) #h(3pt) #m("int") (4B aligned)],
+      [#box(width: 10pt, height: 10pt, fill: teal-bg, stroke: 0.9pt + teal, baseline: 1.5pt) #h(3pt) #m("short") / #m("char")],
+      [#box(width: 10pt, height: 10pt, fill: coral-bg, stroke: (paint: coral, thickness: 0.9pt, dash: "dashed"), baseline: 1.5pt) #h(3pt) Alignment / tail padding],
+    )
+  ]
+)
 #+END_SRC
 
 Ordering members from largest alignment to smallest shrinks each record from 12 bytes to 8 bytes (a 33% memory saving across an array of structs) without changing any field types. In MIPS assembly, accessing =s->b= on a pointer =$s0= to =struct Bad= uses =lw $t0, 4($s0)=, never =lw $t0, 1($s0)=.
@@ -295,9 +587,9 @@ A 32-bit word like =0x01234567= consists of four bytes: the most-significant byt
 | Address | Big-endian (MSB at =A=) | Little-endian (LSB at =A=) |
 |---------+-------------------------+----------------------------|
 | =A=     | =0x01=                  | =0x67=                     |
-| =A + 1= | =0x23=                  | =0x45=                     |
-| =A + 2= | =0x45=                  | =0x23=                     |
-| =A + 3= | =0x67=                  | =0x01=                     |
+| $A + 1$ | =0x23=                  | =0x45=                     |
+| $A + 2$ | =0x45=                  | =0x23=                     |
+| $A + 3$ | =0x67=                  | =0x01=                     |
 
 - *Big-endian*: stores the MSB (=0x01=) at the lowest address =A=, matching left-to-right human reading order.
 - *Little-endian*: stores the LSB (=0x67=) at the lowest address =A=, so byte offset =k= holds bits =8k+7 .. 8k=.
@@ -467,7 +759,7 @@ str_done:
 
 HW1 Q8 tests whether you separate *instruction fetches* from *data memory accesses*. Every dynamic instruction executed by the CPU must first be fetched from =.text=, contributing 1 instruction fetch. Only explicit load and store instructions (=lw=, =sw=, =lb=, =lbu=, =lh=, =lhu=, =sb=, =sh=) touch data memory, contributing 1 data access each. Register-only ALU instructions, shifts, jumps, and branches make 0 data memory accesses.
 
-Take the 7-instruction loop body from =scaled-array-sum= above, running for ~N = 5~ iterations (~i = 0, 1, 2, 3, 4~, plus the final exit check when ~i = 5~):
+Take the 7-instruction loop body from =scaled-array-sum= above, running for $N = 5$ iterations (~i = 0, 1, 2, 3, 4~, plus the final exit check when $i = 5$):
 
 | Instruction          | Executions | Inst. fetches | Data accesses |
 |----------------------+------------+---------------+---------------|
@@ -480,11 +772,11 @@ Take the 7-instruction loop body from =scaled-array-sum= above, running for ~N =
 | =j loop=             | 5          | 5             | 0             |
 | *Loop total*         | *36*       | *36*          | *5*           |
 
-- *Instruction fetches*: ~5 * 7 + 1 = 36~ (always include the final taken =beq= that exits the loop).
-- *Data memory accesses*: ~5 * 1 = 5~ (one per =lw=; zero for =beq=, =sll=, =addu=, =addiu=, and =j=).
-- *Total memory accesses*: ~36 + 5 = 41~.
+- *Instruction fetches*: $5 times 7 + 1 = 36$ (always include the final taken =beq= that exits the loop).
+- *Data memory accesses*: $5 times 1 = 5$ (one per =lw=; zero for =beq=, =sll=, =addu=, =addiu=, and =j=).
+- *Total memory accesses*: $36 + 5 = 41$.
 
-Watch pseudo-instructions if an exam question includes setup code before the loop: =la $s0, nums= expands into two core instructions (=lui= plus =ori=), which costs 2 instruction fetches rather than 1. Likewise, =ascii-strlen-upper= executes =lbu= 9 times (8 characters plus the NUL byte) and =sb= 4 times (only on ='e', 'l', 'e', 'c'=), for ~9 + 4 = 13~ data memory accesses inside =str_loop=.
+Watch pseudo-instructions if an exam question includes setup code before the loop: =la $s0, nums= expands into two core instructions (=lui= plus =ori=), which costs 2 instruction fetches rather than 1. Likewise, =ascii-strlen-upper= executes =lbu= 9 times (8 characters plus the NUL byte) and =sb= 4 times (only on ='e', 'l', 'e', 'c'=), for $9 + 4 = 13$ data memory accesses inside =str_loop=.
 
 * Drill
 
@@ -499,7 +791,7 @@ Watch pseudo-instructions if an exam question includes setup code before the loo
 - *Q2 (Sub-word sign extension):* =lb= loads =0xFFFFFF9C= (=-100=); =lbu= loads =0x0000009C= (=156=).
 - *Q3 (Endianness):* Little-endian loads =0xFFFFBABE=; big-endian loads =0xFFFFCAFE= (both sign-extend bit 15 = 1).
 - *Q4 (Struct padding):* =x= at 0..1, =y= at 2, 1B pad at 3, =z= at 4..7, =w= at 8, 3B tail pad at 9..11 -> *12 bytes*.
-- *Q5 (Memory access count):* ~10 * 6 + 1 = 61~ instruction fetches and ~10 * 2 = 20~ data accesses (=81= total).
+- *Q5 (Memory access count):* $10 times 6 + 1 = 61$ instruction fetches and $10 times 2 = 20$ data accesses (=81= total).
 #+END_SOLUTION
 
 * Common traps

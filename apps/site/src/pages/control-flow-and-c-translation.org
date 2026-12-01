@@ -1,6 +1,12 @@
 #+TITLE: Branches, Loops, and Translating C to MIPS
 #+SUBTITLE: Conditional branches, slt comparisons, loop templates, register discipline, and state-table tracing
 
+* What actually matters
+
+- *Invert the branch condition to fall through into the hot path.* MIPS translates C =if/else= and =while= loops by branching on the *opposite* condition so the body executes directly on fall-through without an extra jump, building on the register instructions from [[mips-isa-and-arithmetic]].
+- *Six C comparisons collapse to three MIPS instructions.* Every relational test ($==$, $!=$, $<$, $>=$, $>$, $<=$) lowers to =beq=, =bne=, and =slt=/=slti= (with swapped operands for $>$ and $<=$), avoiding redundant comparator hardware in [[single-cycle-datapath-and-control]].
+- *Jump tables turn dense =switch= statements into $O(1)$ indirect dispatch.* One unsigned bounds check (=sltu=), word-offset scaling (=sll= by 2, matching [[memory-alignment-and-endianness]]), and =lw= + =jr= replace a linear branch chain and motivate the addressing modes in [[machine-code-and-addressing]].
+
 * Why MIPS branches without condition flags
 
 Architectures like x86 split comparison and branching into two stateful
@@ -30,14 +36,68 @@ branch costs.
 
 * Comparisons with slt and the six-operator table
 
+#+CAPTION: Lowering all six C relational operators using only beq, bne, and slt/slti.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#table(
+  columns: (auto, auto, auto, auto),
+  align: (center + horizon, left + horizon, left + horizon, left + horizon),
+  inset: (x: 8pt, y: 6pt),
+  stroke: 0.6pt + luma(130),
+  fill: (x, y) => {
+    if y == 0 { rgb("#1A9988") }
+    else if y <= 2 { rgb("#E6F4F1") }
+    else if y <= 4 { rgb("#F2F8F6") }
+    else { rgb("#FAF6F2") }
+  },
+  table.header(
+    text(fill: white, weight: "bold")[C Test],
+    text(fill: white, weight: "bold")[Branch if True (to #text(font: "DejaVu Sans Mono", weight: "bold")[L])],
+    text(fill: white, weight: "bold")[Inverted Branch (skip to #text(font: "DejaVu Sans Mono", weight: "bold")[Else])],
+    text(fill: white, weight: "bold")[Lowering Rule],
+  ),
+  [`a == b`],
+  [`beq $s0, $s1, L`],
+  [`bne $s0, $s1, Else`],
+  [Direct hardware equality],
+
+  [`a != b`],
+  [`bne $s0, $s1, L`],
+  [`beq $s0, $s1, Else`],
+  [Direct hardware inequality],
+
+  [`a < b`],
+  [`slt $t0, $s0, $s1` #linebreak() `bne $t0, $zero, L`],
+  [`slt $t0, $s0, $s1` #linebreak() `beq $t0, $zero, Else`],
+  [`$t0 = 1` iff `a < b` (or `slti` for imm)],
+
+  [`a >= b`],
+  [`slt $t0, $s0, $s1` #linebreak() `beq $t0, $zero, L`],
+  [`slt $t0, $s0, $s1` #linebreak() `bne $t0, $zero, Else`],
+  [Negate `a < b` by flipping `beq`/`bne`],
+
+  text("a > b", font: "DejaVu Sans Mono", weight: "bold", fill: rgb("#8A5A44")),
+  [`slt $t0, $s1, $s0` #linebreak() `bne $t0, $zero, L`],
+  [`slt $t0, $s1, $s0` #linebreak() `beq $t0, $zero, Else`],
+  text(fill: rgb("#8A5A44"))[Swap operands: rewrite as `b < a`],
+
+  text("a <= b", font: "DejaVu Sans Mono", weight: "bold", fill: rgb("#8A5A44")),
+  [`slt $t0, $s1, $s0` #linebreak() `beq $t0, $zero, L`],
+  [`slt $t0, $s1, $s0` #linebreak() `bne $t0, $zero, Else`],
+  text(fill: rgb("#8A5A44"))[Swap operands + negate: `!(b < a)`],
+)
+#+END_SRC
+
 Because =beq= and =bne= test only equality, MIPS builds all four
 ordering comparisons (=<=, ~>=~, =>=, ~<=~) by pairing a set-on-less-than
 instruction with a branch against =$zero=. The four real course
 instructions are:
 
-- =slt rd, rs, rt= sets ~rd = 1~ if signed =rs < rt=, else =0=.
+- =slt rd, rs, rt= sets ~rd = 1~ if signed ~rs < rt~, else =0=.
 - =slti rt, rs, imm= sets ~rt = 1~ if signed =rs < sign_ext(imm)=, else =0=.
-- =sltu rd, rs, rt= sets ~rd = 1~ if unsigned =rs < rt=, else =0=.
+- =sltu rd, rs, rt= sets ~rd = 1~ if unsigned ~rs < rt~, else =0=.
 - =sltiu rt, rs, imm= sets ~rt = 1~ if unsigned =rs < sign_ext(imm)=, else =0=.
 
 Assemblers accept pseudo-instructions such as =blt=, =ble=, =bgt=, and
@@ -49,11 +109,11 @@ two-instruction sequence directly.
 
 =slt= treats both 32-bit registers as two's-complement signed integers,
 while =sltu= treats them as unsigned 32-bit magnitudes. For
-~$s0 = 0xFFFFFFFF~ and ~$s1 = 1~:
+~$s0 = 0 xFFFFFFFF~ and ~$s1 = 1~:
 
-- =slt $t0, $s0, $s1= produces ~$t0 = 1~, because =-1 < 1= in signed
+- =slt $t0, $s0, $s1= produces ~$t0 = 1~, because $-1 < 1$ in signed
   arithmetic.
-- =sltu $t0, $s0, $s1= produces ~$t0 = 0~, because =4294967295 > 1= in
+- =sltu $t0, $s0, $s1= produces ~$t0 = 0~, because $4294967295 > 1$ in
   unsigned arithmetic.
 
 Watch =sltiu= carefully: the 16-bit immediate is still *sign-extended*
@@ -69,26 +129,26 @@ scratch register, and you branch to =L= when the C condition holds:
 |--------+---------------------------+-----------------------------|
 | ~a == b~ | =beq $s0, $s1, L= | =beq $s0, $s1, L= |
 | ~a != b~ | =bne $s0, $s1, L= | =bne $s0, $s1, L= |
-| =a < b= | =slt $t0, $s0, $s1; bne $t0, $zero, L= | =sltu $t0, $s0, $s1; bne $t0, $zero, L= |
-| ~a >= b~ | =slt $t0, $s0, $s1; beq $t0, $zero, L= | =sltu $t0, $s0, $s1; beq $t0, $zero, L= |
-| =a > b= | =slt $t0, $s1, $s0; bne $t0, $zero, L= | =sltu $t0, $s1, $s0; bne $t0, $zero, L= |
-| ~a <= b~ | =slt $t0, $s1, $s0; beq $t0, $zero, L= | =sltu $t0, $s1, $s0; beq $t0, $zero, L= |
+| $a < b$ | =slt $t0, $s0, $s1; bne $t0, $zero, L= | =sltu $t0, $s0, $s1; bne $t0, $zero, L= |
+| $a >= b$ | =slt $t0, $s0, $s1; beq $t0, $zero, L= | =sltu $t0, $s0, $s1; beq $t0, $zero, L= |
+| $a > b$ | =slt $t0, $s1, $s0; bne $t0, $zero, L= | =sltu $t0, $s1, $s0; bne $t0, $zero, L= |
+| $a <= b$ | =slt $t0, $s1, $s0; beq $t0, $zero, L= | =sltu $t0, $s1, $s0; beq $t0, $zero, L= |
 
 Two symmetries let you derive any row without memorizing six patterns:
 
-- Swap the operands of =slt= to flip ~<= into =>= (=a > b~ is =b < a=).
+- Swap the operands of =slt= to flip ~<= into =>= (=a > b~ is $b < a$).
 - Flip =bne $t0, $zero= to =beq $t0, $zero= to negate the test
-  (~a >= b~ is ~!(a < b)~, and ~a <= b~ is ~!(b < a)~).
+  ($a >= b$ is ~!(a < b)~, and $a <= b$ is ~!(b < a)~).
 
 For a 16-bit signed constant =C=, replace =slt= with =slti $t0, $s0, C=
-for =a < C= and ~a >= C~. For ~a <= C~ on integers, rewrite as
-=a < C + 1= using =slti $t0, $s0, C+1= (so ~i <= 12~ becomes
-=slti $t0, $s0, 13=), provided =C + 1= fits in 16-bit signed range.
+for $a < C$ and $a >= C$. For $a <= C$ on integers, rewrite as
+$a < C + 1$ using =slti $t0, $s0, C+1= (so $i <= 12$ becomes
+=slti $t0, $s0, 13=), provided $C + 1$ fits in 16-bit signed range.
 
 ** Unsigned bounds-check trick with sltu
 
 Checking whether a signed array index =i= lies in ~0 <= i < limit~
-normally looks like two separate comparisons: ~i >= 0~ and =i < limit=.
+normally looks like two separate comparisons: $i >= 0$ and =i < limit=.
 MIPS collapses both checks into a *single* unsigned comparison when
 =limit= is non-negative and fits in signed 32-bit range (=< 2^31=):
 
@@ -101,7 +161,7 @@ beq  $t0, $zero, OOB    # branch if index < 0 OR index >= limit
 
 The trick works because every negative two's-complement integer has bit
 31 set to =1=. Under unsigned interpretation, any negative value is at
-least =0x80000000= (~2^31 = 2147483648~), which is strictly greater than
+least =0x80000000= ($2^31 = 2147483648$), which is strictly greater than
 any valid positive =limit=.
 
 | Signed index | 32-bit hex | Unsigned value | Limit | sltu result | Meaning |
@@ -146,31 +206,69 @@ of the C source.
 Both =if/else= and =while= invert the C test so the taken branch exits
 the block to skip:
 
-#+NAME: cfg-ifelse-while
-#+BEGIN_SRC diagram
-  if (cond) { then } else { else }        while (cond) { body }
+#+CAPTION: Control-flow graphs for C =if-else= branching (left) and a =while= loop (right) with MIPS branch annotations.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge, shapes
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
 
-       +--------------------+                  +--------------------+
-       | test !cond         |             +--->| test !cond         |
-       | (branch to ELSE)   |             |    | (branch to DONE)   |
-       +---------+----------+             |    +---------+----------+
-                 |                        |              |
-        false    |    true                |     false    |    true
-        (fall)   |   (taken)              |     (fall)   |   (taken)
-                 v         \              |              v         \
-       +----------------+   \             |    +----------------+   \
-       | then-body      |    |            |    | loop-body      |    |
-       | j EXIT         |    |            |    | j LOOP         |    |
-       +-------+--------+    |            |    +-------+--------+    |
-               |             v            |            |             v
-               |     +---------------+    +------------+       +----------+
-               |     | ELSE:         |                         | DONE:    |
-               |     | else-body     |                         +----------+
-               |     +-------+-------+
-               v             v
-             +-----------------+
-             | EXIT:           |
-             +-----------------+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-bg = luma(245)
+
+#grid(
+  columns: (auto, auto),
+  column-gutter: 28pt,
+  align: top + center,
+
+  stack(dir: ttb, spacing: 8pt,
+    text(weight: "bold", size: 9pt, fill: luma(40))[(a) #text(font: "DejaVu Sans Mono", weight: "bold")[if-else] Statement],
+    diagram(
+      spacing: (18pt, 22pt),
+      label-sep: 8pt,
+      node-stroke: 1pt + gray-stroke,
+      node-corner-radius: 4pt,
+      edge-stroke: 1pt + luma(90),
+
+      node((0, 0), [#text(font: "DejaVu Sans Mono", weight: "bold")[i == j?]], name: <test>, shape: shapes.diamond, fill: warm-bg, stroke: 1pt + warm, inset: 6pt),
+      node((-1, 1), [#text(weight: "bold", fill: teal)[then] #linebreak() #text(size: 8pt, fill: luma(80))[`f = g + h`]], name: <then>, fill: teal-bg, stroke: 1pt + teal, inset: 6pt),
+      node((1, 1), [#text(weight: "bold", fill: coral)[#text(font: "DejaVu Sans Mono", weight: "bold")[ELSE:]] #linebreak() #text(size: 8pt, fill: luma(80))[`f = g - h`]], name: <else>, fill: coral-bg, stroke: 1pt + coral, inset: 6pt),
+      node((0, 2), [#text(weight: "bold")[#text(font: "DejaVu Sans Mono", weight: "bold")[EXIT:]]], name: <exit>, fill: gray-bg, stroke: 1pt + gray-stroke, inset: 6pt),
+
+      edge(<test>, (-1, 0), <then>, "->", label: [#text(fill: teal, weight: "bold", size: 8pt)[true]], label-pos: 0.25, label-side: right, stroke: 1pt + teal),
+      edge(<test>, (1, 0), <else>, "->", label: [#text(fill: coral, weight: "bold", size: 8pt)[false (#text(font: "DejaVu Sans Mono", weight: "bold")[bne])]], label-pos: 0.5, label-side: left, stroke: 1pt + coral),
+      edge(<then>, (-1, 2), <exit>, "->", label: [#text(size: 8pt, fill: luma(80))[`j EXIT`]], label-pos: 0.72, label-side: left),
+      edge(<else>, (1, 2), <exit>, "->"),
+    )
+  ),
+
+  stack(dir: ttb, spacing: 8pt,
+    text(weight: "bold", size: 9pt, fill: luma(40))[(b) #text(font: "DejaVu Sans Mono", weight: "bold")[while] Loop],
+    diagram(
+      spacing: (22pt, 18pt),
+      label-sep: 8pt,
+      node-stroke: 1pt + gray-stroke,
+      node-corner-radius: 4pt,
+      edge-stroke: 1pt + luma(90),
+
+      node((0, 0), [#text(weight: "bold", fill: teal)[#text(font: "DejaVu Sans Mono", weight: "bold")[LOOP:]]], name: <loop>, fill: teal-soft, stroke: 1pt + teal, inset: 6pt),
+      node((0, 1), [#text(font: "DejaVu Sans Mono", weight: "bold")[cond?]], name: <cond>, shape: shapes.diamond, fill: warm-bg, stroke: 1pt + warm, inset: 6pt),
+      node((0, 2), [#text(weight: "bold", fill: teal)[Loop Body] #linebreak() #text(size: 8pt, fill: luma(80))[update state]], name: <body>, fill: teal-bg, stroke: 1pt + teal, inset: 6pt),
+      node((1, 1), [#text(weight: "bold")[#text(font: "DejaVu Sans Mono", weight: "bold")[DONE:]]], name: <done>, fill: gray-bg, stroke: 1pt + gray-stroke, inset: 6pt),
+
+      edge(<loop>, <cond>, "->"),
+      edge(<cond>, <body>, "->", label: [#text(fill: teal, weight: "bold", size: 8pt)[true]], label-pos: 0.4, label-side: left, stroke: 1pt + teal),
+      edge(<cond>, <done>, "->", label: [#text(fill: coral, weight: "bold", size: 8pt)[false]], label-side: left, stroke: 1pt + coral),
+      edge(<body>, (-1, 2), (-1, 0), <loop>, "->", label: [#text(size: 8pt, fill: teal, weight: "semibold")[`j LOOP`]], label-pos: 0.5, label-side: left, stroke: 1pt + teal),
+    )
+  )
+)
 #+END_SRC
 
 ** Runnable example: HW1 Q1(a) unconditional tail
@@ -247,14 +345,14 @@ condition at the top, run the body and update, and jump back:
 ** Walkthrough: HW1 Q1(c) and the off-by-one trap
 
 HW1 Q1(c) translates ~for (i = 0; i <= 12; i++) sum += 3;~ with =i= in
-=$s0= and =sum= in =$s1=. Because the bound is inclusive (~i <= 12~),
-=i= takes 13 values (=0..12=), leaving ~sum = 39~ and final ~i = 13~.
+=$s0= and =sum= in =$s1=. Because the bound is inclusive ($i <= 12$),
+=i= takes 13 values (=0..12=), leaving $sum = 39$ and final $i = 13$.
 
 The classic off-by-one trap is writing =slti $t0, $s0, 12= instead of
-=slti $t0, $s0, 13=. Using =12= implements =i < 12=, stopping after 12
-iterations (~sum = 36~). Rewrite ~i <= 12~ as =i < 13= with
+=slti $t0, $s0, 13=. Using =12= implements $i < 12$, stopping after 12
+iterations ($sum = 36$). Rewrite $i <= 12$ as $i < 13$ with
 =slti $t0, $s0, 13; beq $t0, $zero, DONE=, or load =12= into =$t1= and
-test =12 < i= with =slt $t0, $t1, $s0; bne $t0, $zero, DONE=.
+test $12 < i$ with =slt $t0, $t1, $s0; bne $t0, $zero, DONE=.
 
 #+EXERCISE: Verify HW1 Q1c loop sum and final index
 #+CHECK: 39 13
@@ -331,7 +429,7 @@ EXIT:
 EXIT:
 #+END_SRC
 
-Testing =i < n= *before* computing =&A[i]= and executing =lw= is not
+Testing $i < n$ *before* computing =&A[i]= and executing =lw= is not
 optional. When ~i == n~, loading =A[i]= before checking the bound reads
 past the end of the array, triggering an invalid-address fault on
 unmapped memory or reading stale data. Using =sltu $t0, $s0, $s1= in
@@ -393,7 +491,7 @@ HW1 Q1 enforces register discipline that carries directly into exams:
 
 - Keep each C variable in its assigned =$s= register; never clobber a
   variable's =$s= register with an intermediate value.
-- Store comparison booleans, byte offsets (=4 * i=), and loaded array
+- Store comparison booleans, byte offsets ($4 times i$), and loaded array
   elements in =$t0..$t9=.
 - Preserve C scope: if a statement sits after an =if= without braces or
   an =else=, place the merge label *before* that statement.
@@ -414,18 +512,52 @@ The five-step dispatch checks =k= with =sltu=, scales =k= by =4= bytes,
 adds the base address of =JTABLE=, loads the target label address, and
 jumps to it:
 
-#+NAME: switch-jump-table-diagram
-#+BEGIN_SRC diagram
-  k in $s0        .data: JTABLE                 .text: case handlers
-  --------        +------------------+          +-------------------+
-  sltu k < 4      | JTABLE+0:  &L0   |--------->| L0: case 0; j END |
-  beq 0, EXIT     +------------------+          +-------------------+
-  sll t0, k, 2    | JTABLE+4:  &L1   |--------->| L1: case 1; j END |
-  add t0, base    +------------------+          +-------------------+
-  lw  t1, 0(t0)   | JTABLE+8:  &L2   |--------->| L2: case 2; j END |
-  jr  t1          +------------------+          +-------------------+
-                  | JTABLE+12: &L3   |--------->| L3: case 3; j END |
-                  +------------------+          +-------------------+
+#+CAPTION: MIPS jump-table dispatch for =switch(k)=: unsigned bounds check, word-to-byte scaling, table load, and indirect jump =jr $t1=.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge, shapes
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-bg = luma(245)
+
+#diagram(
+  spacing: (36pt, 14pt),
+  label-sep: 8pt,
+  node-stroke: 1pt + gray-stroke,
+  node-corner-radius: 4pt,
+  edge-stroke: 1pt + luma(90),
+
+  node((0, 0), [#text(weight: "bold", fill: coral)[#text(font: "DejaVu Sans Mono", weight: "bold")[sltu] check] #linebreak() #text(size: 8pt)[`k < 4?`]], name: <check>, shape: shapes.diamond, fill: coral-bg, stroke: 1pt + coral, inset: 5pt),
+  node((0, 1), [#text(weight: "bold")[#text(font: "DejaVu Sans Mono", weight: "bold")[EXIT] / default]], name: <default>, fill: gray-bg, stroke: 1pt + gray-stroke, inset: 6pt),
+  node((1, 0), [#text(weight: "bold", fill: teal)[Byte Offset] #linebreak() #text(size: 8pt)[`sll $t0, $s5, 2`]], name: <shift>, fill: teal-soft, stroke: 1pt + teal, inset: 6pt),
+  node((2, 0), [#text(weight: "bold", fill: warm)[Table Load] #linebreak() #text(size: 8pt)[`lw $t1, jtab($t0)`]], name: <load>, fill: warm-bg, stroke: 1pt + warm, inset: 6pt),
+  node((2, -1), [#text(weight: "bold", fill: warm, size: 8pt)[#text(font: "DejaVu Sans Mono", weight: "bold")[jtab] in #text(font: "DejaVu Sans Mono", weight: "bold")[.data]] #linebreak() #grid(columns: 2, column-gutter: 12pt, row-gutter: 1pt, align: left, [#text(size: 8pt, fill: luma(75))[`+0: &L0`]], [#text(size: 8pt, fill: luma(75))[`+4: &L1`]], [#text(size: 8pt, fill: luma(75))[`+8: &L2`]], [#text(size: 8pt, fill: luma(75))[`+12: &L3`]])], name: <jtab>, fill: warm-bg, stroke: (paint: warm, thickness: 0.8pt, dash: "dashed"), inset: 5pt),
+  node((2, 1), [#text(weight: "bold", fill: teal)[Dispatch] #linebreak() #text(size: 8pt)[`jr $t1`]], name: <jr>, fill: teal-bg, stroke: 1.3pt + teal, inset: 6pt),
+
+  node((3, 0), [#text(font: "DejaVu Sans Mono", weight: "bold", fill: teal)[L0:] #text(size: 8pt)[case 0]], name: <l0>, fill: teal-soft, stroke: 1pt + teal, inset: 5pt),
+  node((3, 1), [#text(font: "DejaVu Sans Mono", weight: "bold", fill: teal)[L1:] #text(size: 8pt)[case 1]], name: <l1>, fill: teal-soft, stroke: 1pt + teal, inset: 5pt),
+  node((3, 2), [#text(font: "DejaVu Sans Mono", weight: "bold", fill: teal)[L2:] #text(size: 8pt)[case 2]], name: <l2>, fill: teal-soft, stroke: 1pt + teal, inset: 5pt),
+  node((3, 3), [#text(font: "DejaVu Sans Mono", weight: "bold", fill: teal)[L3:] #text(size: 8pt)[case 3]], name: <l3>, fill: teal-soft, stroke: 1pt + teal, inset: 5pt),
+
+  edge(<check>, <default>, "->", label: [#text(size: 8pt, fill: coral)[`0` (out of range)]], label-side: right, stroke: 1pt + coral),
+  edge(<check>, <shift>, "->", label: [#text(size: 8pt, fill: teal, weight: "bold", font: "DejaVu Sans Mono")[1]], label-side: left, stroke: 1pt + teal),
+  edge(<shift>, <load>, "->", label: [#text(size: 8pt, fill: luma(75))[`$t0 = 4k`]], label-side: left),
+  edge((name: <jtab>, anchor: "south"), (name: <load>, anchor: "north"), "-->", stroke: 0.9pt + warm),
+  edge(<load>, <jr>, "->", label: [#text(size: 8pt, fill: luma(75))[`$t1 = &Lk`]], label-side: left),
+
+  edge((name: <jr>, anchor: "east"), (name: <l0>, anchor: "west"), "->", stroke: 1pt + teal),
+  edge((name: <jr>, anchor: "east"), (name: <l1>, anchor: "west"), "->", stroke: 1pt + teal),
+  edge((name: <jr>, anchor: "east"), (name: <l2>, anchor: "west"), "->", stroke: 1pt + teal),
+  edge((name: <jr>, anchor: "east"), (name: <l3>, anchor: "west"), "->", stroke: 1pt + teal),
+)
 #+END_SRC
 
 Here is the canonical L3 translation for a 4-case =switch (k)= with =k=
@@ -458,7 +590,7 @@ EXIT:
 
 Each case ends with =j EXIT= to implement C's =break;= (omitting
 =j EXIT= implements C fall-through). Because the bounds guard uses
-=sltu=, both =k < 0= and ~k >= 4~ exit safely without indexing outside
+=sltu=, both $k < 0$ and $k >= 4$ exit safely without indexing outside
 =JTABLE=. When case labels are sparse (such as =0=, =100=, =10000=), a
 jump table wastes memory, so compilers fall back to a sequence of =beq=
 branches or a binary search tree of =slt= tests.
@@ -476,25 +608,25 @@ Build a state table with one row per iteration and count every
 
 Consider the HW1 Q5 sentinel-terminated loop scanning word arrays =A=
 and =B= with pointers =$s2= and =$s3= and swap counter =$s4=. Whenever
-=A[i] < B[i]=, it swaps =A[i]= and =B[i]= in memory and increments =$s4=.
+~A[i] < B[i]~, it swaps =A[i]= and =B[i]= in memory and increments =$s4=.
 For ~A = [9, 2, 7, 0]~ and ~B = [4, 8, 3, 0]~, the loop has three paths:
 
 - Non-swap (~A[i] >= B[i]~): =lw=, =beq= (not taken), =lw=, =slt=, =beq=
   (taken to =NEXT=), =addi=, =addi=, =j= -> *8* dynamic instructions.
-- Swap (=A[i] < B[i]=): =lw=, =beq= (not taken), =lw=, =slt=, =beq= (not
+- Swap (~A[i] < B[i]~): =lw=, =beq= (not taken), =lw=, =slt=, =beq= (not
   taken), =sw=, =sw=, =addi=, =addi=, =addi=, =j= -> *11* dynamic
   instructions.
 - Sentinel exit (~A[i] == 0~): =lw=, =beq= (taken to =DONE=) -> *2*
   dynamic instructions.
 
-| Iter | $s2 (A[i]) | $s3 (B[i]) | $t0 | $t1 | $t2 | Action | Dyn instr |
+| Iter | =$s2= (A[i]) | =$s3= (B[i]) | =$t0= | =$t1= | =$t2= | Action | Dyn instr |
 |------+------------+------------+-----+-----+-----+--------+-----------|
 | 0 | &A[0] | &B[0] | 9 | 4 | 0 | skip swap | 8 |
-| 1 | &A[1] | &B[1] | 2 | 8 | 1 | swap A[1], B[1]; $s4=1 | 11 |
+| 1 | &A[1] | &B[1] | 2 | 8 | 1 | swap A[1], B[1]; ~$s4 = 1~ | 11 |
 | 2 | &A[2] | &B[2] | 7 | 3 | 0 | skip swap | 8 |
 | 3 | &A[3] | &B[3] | 0 | - | - | sentinel exit to DONE | 2 |
 
-Summing the last column gives ~8 + 11 + 8 + 2 = 29~ dynamic instructions
+Summing the last column gives $8 + 11 + 8 + 2 = 29$ dynamic instructions
 inside =LOOP= (plus 3 setup instructions before =LOOP=, 32 total to
 =DONE=). Final memory holds ~A = [9, 8, 7, 0]~ (element-wise maximum)
 and ~B = [4, 2, 3, 0]~ (element-wise minimum), with ~$s4 = 1~.
@@ -503,21 +635,21 @@ and ~B = [4, 2, 3, 0]~ (element-wise minimum), with ~$s4 = 1~.
 
 Exams frequently ask what happens if a single branch is flipped, such as
 changing =beq $t2, $zero, NEXT= to =bne $t2, $zero, NEXT=. Now the loop
-*skips* when =A[i] < B[i]= (~$t2 == 1~) and *swaps* when ~A[i] >= B[i]~
+*skips* when ~A[i] < B[i]~ (~$t2 == 1~) and *swaps* when $A[i] >= B[i]$
 (~$t2 == 0~):
 
-| Iter | $t0 (A[i]) | $t1 (B[i]) | $t2 | Action with flipped bne | Dyn instr |
+| Iter | =$t0= (A[i]) | =$t1= (B[i]) | =$t2= | Action with flipped bne | Dyn instr |
 |------+------------+------------+-----+-------------------------+-----------|
-| 0 | 9 | 4 | 0 | swap A[0], B[0]; $s4=1 | 11 |
+| 0 | 9 | 4 | 0 | swap A[0], B[0]; ~$s4 = 1~ | 11 |
 | 1 | 2 | 8 | 1 | skip swap | 8 |
-| 2 | 7 | 3 | 0 | swap A[2], B[2]; $s4=2 | 11 |
+| 2 | 7 | 3 | 0 | swap A[2], B[2]; ~$s4 = 2~ | 11 |
 | 3 | 0 | - | - | sentinel exit to DONE | 2 |
 
 Flipping that single opcode changes *both* the data result and the
 instruction count: =A= becomes =[4, 2, 3, 0]= (element-wise minimum),
 =B= becomes =[9, 8, 7, 0]= (element-wise maximum), swaps double from =1=
 to =2=, and dynamic loop instructions rise from =29= to
-~11 + 8 + 11 + 2 = 32~.
+$11 + 8 + 11 + 2 = 32$.
 
 ** Runnable example: sentinel-terminated conditional swap
 
@@ -591,31 +723,31 @@ DONE:
 
 - Translate ~if (a > b) c = a - b; else c = b - a;~ using only =slt=, =beq=, =sub=, and =j=, with =a, b, c= in =$s0, $s1, $s2=.
 - Rewrite =hw1-q1c-for= for ~for (i = 12; i >= 0; i--) sum += 3;~ and verify iteration count and final =i=.
-- Translate ~if (a < 10 && b != 0) c = 1;~ with short-circuiting so ~b != 0~ is skipped when ~a >= 10~.
+- Translate ~if (a < 10 && b != 0) c = 1;~ with short-circuiting so ~b != 0~ is skipped when $a >= 10$.
 - Predict the result of =sltu $t0, $s0, $s1= when ~$s0 = -5~ and ~$s1 = 10~.
 - In =switch (k)= with 6 cases (=0..5=), what happens if you forget =sll $t0, $s0, 2= before =add $t0, $t1, $t0=?
 - Change =arrA= to =[1, 2, 3, 0]= and =arrB= to =[4, 5, 6, 0]= in =array-cond-swap= and find the dynamic instruction count inside =LOOP=.
 - Evaluate =slt $t0, $s0, $s1= and =sltu $t0, $s0, $s1= by hand for ~$s0 = 0x80000000~ and ~$s1 = 0x7FFFFFFF~.
 
 #+BEGIN_SOLUTION
-- *Q1:* =slt $t0, $s1, $s0= (=b < a=), =beq $t0, $zero, ELSE=, =sub $s2, $s0, $s1=, =j EXIT=, =ELSE: sub $s2, $s1, $s0=, =EXIT:=.
-- *Q2:* initialize =addi $s0, $zero, 12=, test =slt $t0, $s0, $zero= plus =bne $t0, $zero, DONE=, decrement =addi $s0, $s0, -1=; runs 13 times with ~sum = 39~ and final ~i = -1~.
+- *Q1:* =slt $t0, $s1, $s0= ($b < a$), =beq $t0, $zero, ELSE=, =sub $s2, $s0, $s1=, =j EXIT=, =ELSE: sub $s2, $s1, $s0=, =EXIT:=.
+- *Q2:* initialize =addi $s0, $zero, 12=, test =slt $t0, $s0, $zero= plus =bne $t0, $zero, DONE=, decrement =addi $s0, $s0, -1=; runs 13 times with $sum = 39$ and final $i = -1$.
 - *Q3:* =slti $t0, $s0, 10=, =beq $t0, $zero, EXIT=, =beq $s1, $zero, EXIT=, =addi $s2, $zero, 1=, =EXIT:=.
 - *Q4:* ~$t0 = 0~, because =-5= is =0xFFFFFFFB= (=4294967291= unsigned), which is not less than =10=.
-- *Q5:* for ~k = 1~, =lw $t1, 0($t0)= attempts a word load at =JTABLE + 1=, raising an unaligned word-address exception.
-- *Q6:* all 3 elements swap (11 instructions each) plus 2 for the sentinel exit, giving ~3 * 11 + 2 = 35~ dynamic instructions.
-- *Q7:* =slt= gives =1= (=-2147483648 < 2147483647=), while =sltu= gives =0= (=2147483648 > 2147483647=).
+- *Q5:* for $k = 1$, =lw $t1, 0($t0)= attempts a word load at =JTABLE + 1=, raising an unaligned word-address exception.
+- *Q6:* all 3 elements swap (11 instructions each) plus 2 for the sentinel exit, giving $3 times 11 + 2 = 35$ dynamic instructions.
+- *Q7:* =slt= gives =1= ($-2147483648 < 2147483647$), while =sltu= gives =0= ($2147483648 > 2147483647$).
 #+END_SOLUTION
 
 * Common traps
 
 - Using pseudo-branches (=blt=, =ble=, =bgt=, =bge=) on HW1 or exam
   questions that restrict solutions to basic MIPS instructions.
-- Writing =slti $t0, $s0, 12= for ~i <= 12~, which drops the final
-  iteration (~i = 12~) and produces =36= instead of =39=.
+- Writing =slti $t0, $s0, 12= for $i <= 12$, which drops the final
+  iteration ($i = 12$) and produces =36= instead of =39=.
 - Confusing =beq $t0, $zero= (branches when =slt= was *false*) with
   =bne $t0, $zero= (branches when =slt= was *true*).
-- Loading =A[i]= before checking =i < n= in ~if (i < n && A[i] != 0)~,
+- Loading =A[i]= before checking $i < n$ in ~if (i < n && A[i] != 0)~,
   breaking C short-circuit semantics and risking an out-of-bounds fault.
 - Placing the =EXIT= label after an unconditional statement that sits
   outside an =if= block, causing the skipped path to miss it.

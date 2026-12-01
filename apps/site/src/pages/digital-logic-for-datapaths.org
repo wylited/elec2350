@@ -6,6 +6,124 @@ datapaths in L6 and L7. Every datapath component you build later—the
 ALU, Register File, PC, Control Unit, and pipeline registers—is built
 from the gates, flip-flops, timing rules, and FSMs below.
 
+* What actually matters
+
+- *Combinational minimization (De Morgan's laws and K-maps)*: collapses truth tables into minimal gate networks using Gray-code adjacency and power-of-two wrap-around groups, directly building the ALU and control decoders in [[single-cycle-datapath-and-control]].
+- *Synchronous timing constraints (setup and hold)*: every register-to-register path must satisfy $t_"clk" >= t_"clk-q" + t_"comb,max" + t_"setup"$ (which caps clock speed in [[performance-and-amdahl]]) and $t_"clk-q" + t_"comb,min" >= t_"hold"$ (which cannot be fixed by slowing the clock).
+- *Moore vs. Mealy FSMs*: distinguishes synchronous, glitch-free state-only outputs (Moore) from faster input-reactive outputs (Mealy), giving you the exact control blueprint for [[multicycle-and-pipelining]] and [[pipeline-hazards-and-forwarding]].
+
+#+NAME: fig-kmap-gray-wrap
+#+CAPTION: 3-variable Karnaugh map with Gray-code column order (00, 01, 11, 10) and wrap-around grouping.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let cw = 40pt
+#let ch = 30pt
+#let hw = 36pt
+#let hh = 24pt
+
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  align(center)[*3-Variable Karnaugh Map: Gray Code & Wrap-Around Grouping*],
+  align(center)[
+    #box(width: hw + 4 * cw, height: hh + 2 * ch)[
+      #grid(
+        columns: (hw, cw, cw, cw, cw),
+        rows: (hh, ch, ch),
+        align: center + horizon,
+        stroke: (x, y) => if x > 0 and y > 0 { 0.7pt + luma(130) } else { none },
+        fill: (x, y) => if x > 0 and y > 0 { rgb("#F2F8F6") } else { none },
+
+        // Header row: Gray-code column ordering
+        [#text(size: 8pt, fill: luma(110))[$A backslash B C$]],
+        [*00*],
+        [*01*],
+        [*11*],
+        [*10*],
+
+        // Row A = 0
+        [*0*], [*1*], [0], [0], [*1*],
+
+        // Row A = 1
+        [*1*], [*1*], [*1*], [*1*], [*1*],
+      )
+
+      // Group 1 (Teal): Row A = 1 (4 cells) -> A
+      #place(
+        top + left,
+        dx: hw + 5pt,
+        dy: hh + ch + 5pt,
+        rect(
+          width: 4 * cw - 10pt,
+          height: ch - 10pt,
+          radius: 4pt,
+          fill: rgb("#1A9988").transparentize(84%),
+          stroke: 1.5pt + rgb("#1A9988"),
+        ),
+      )
+
+      // Group 2 (Coral, wrap-around left half): Col 00, both rows; open at the map edge
+      #place(
+        top + left,
+        dx: hw,
+        dy: hh + 5pt,
+        rect(
+          width: cw - 5pt,
+          height: 2 * ch - 10pt,
+          radius: (right: 4pt),
+          fill: rgb("#C2553F").transparentize(85%),
+          stroke: (
+            top: 1.5pt + rgb("#C2553F"),
+            right: 1.5pt + rgb("#C2553F"),
+            bottom: 1.5pt + rgb("#C2553F"),
+            left: none,
+          ),
+        ),
+      )
+
+      // Group 2 (Coral, wrap-around right half): Col 10, both rows; open at the map edge
+      #place(
+        top + left,
+        dx: hw + 3 * cw + 5pt,
+        dy: hh + 5pt,
+        rect(
+          width: cw - 5pt,
+          height: 2 * ch - 10pt,
+          radius: (left: 4pt),
+          fill: rgb("#C2553F").transparentize(85%),
+          stroke: (
+            top: 1.5pt + rgb("#C2553F"),
+            left: 1.5pt + rgb("#C2553F"),
+            bottom: 1.5pt + rgb("#C2553F"),
+            right: none,
+          ),
+        ),
+      )
+    ]
+  ],
+  rect(
+    fill: rgb("#FAF6F2"),
+    stroke: 0.8pt + rgb("#8A5A44"),
+    radius: 5pt,
+    inset: 8pt,
+    width: 360pt,
+  )[
+    #grid(
+      columns: (76pt, 258pt),
+      gutter: (10pt, 4pt),
+      [#text(weight: "bold", fill: rgb("#1A9988"))[Teal (4 cells):]],
+      [Row $A = 1$ (power of two) $->$ $A$],
+      [#text(weight: "bold", fill: rgb("#C2553F"))[Coral (4 cells):]],
+      [Cols `00` & `10` wrap around (differ only in $B$) $->$ $overline(C)$],
+      [#text(weight: "bold", fill: rgb("#8A5A44"))[Minimized SOP:]],
+      [$F(A, B, C) = A + overline(C)$ #h(6pt) #text(size: 8pt, fill: luma(130))[(Gray code guarantees 1-bit adjacency)]],
+    )
+  ],
+)
+#+END_SRC
+
 * Combinational vs sequential logic
 
 Digital hardware splits into two classes based on internal state:
@@ -105,7 +223,7 @@ Two 4-cell groups cover every =1=:
 - *Four-corner wrap-around ={m0, m2, m8, m10}=:* =B= is =0= and =D= is
   =0= while =A, C= toggle -> =~B * ~D=.
 - *Center block ={m5, m7, m13, m15}=:* absorbing both =X= cells doubles
-  ={m5, m7}= (=~A * B * D=) into a 4-cell group -> =B * D=.
+  ={m5, m7}= (=~A * B * D=) into a 4-cell group -> $B times D$.
 
 Minimal SOP: =F= equals =~B * ~D + B * D= (=B XNOR D=). In the MIPS
 Control Unit, =sw= and =beq= set =RegWrite= to =0=, making =RegDst= and
@@ -119,13 +237,13 @@ MUXes, decoders, and the 32-bit ALU.
 ** Half Adder, Full Adder, MUXes, and Decoders
 
 - *Half Adder:* adds =A, B= without carry-in: =S= is =A XOR B=, =C= is
-  =A * B=.
+  $A times B$.
 - *Full Adder:* adds =A, B, Cin=: =S= is =A XOR B XOR Cin=, =Cout= is
   =A*B + (A XOR B)*Cin=.
 - *2:1 MUX:* selects =A= when =S= is =0= and =B= when =S= is =1=: =Y=
   is =(~S * A) + (S * B)=. A 4:1 MUX uses =S1, S0= (ALU op select,
   forwarding).
-- *N-to-2^N Decoder:* asserts one of =2^N= one-hot lines matching the
+- *N-to-2^N Decoder:* asserts one of $2^N$ one-hot lines matching the
   =N=-bit input (Register File write port).
 
 Full Adder truth table (=S= is odd parity, =Cout= is majority):
@@ -147,15 +265,15 @@ Chaining 32 Full Adders into a ripple-carry adder forces bit 31 to wait
 for carries rippling through 31 prior stages (=O(n)= delay). A
 *Carry-Lookahead Adder (CLA)* precomputes two local signals per bit =i=:
 
-- *Generate:* =G_i= is =A_i * B_i= (bit =i= creates a carry out).
-- *Propagate:* =P_i= is =A_i + B_i= (or =A_i XOR B_i=; forwards =C_i=).
+- *Generate:* =G_i= is $A_i times B_i$ (bit =i= creates a carry out).
+- *Propagate:* =P_i= is $A_i + B_i$ (or =A_i XOR B_i=; forwards =C_i=).
 
-Expanding =C_{i+1}= (=G_i + P_i * C_i=) computes carries from =C_0= in
+Expanding $"C_"(i+1) = G_i + P_i dot C_i$ computes carries from $C_0$ in
 two gate levels:
 
-- =C_1= is =G_0 + P_0 * C_0=
-- =C_2= is =G_1 + P_1 * G_0 + P_1 * P_0 * C_0=
-- =C_3= is =G_2 + P_2 * G_1 + P_2 * P_1 * G_0 + P_2 * P_1 * P_0 * C_0=
+$$ C_1 = G_0 + P_0 C_0, quad C_2 = G_1 + P_1 G_0 + P_1 P_0 C_0 $$
+
+$$ C_3 = G_2 + P_2 G_1 + P_2 P_1 G_0 + P_2 P_1 P_0 C_0 $$
 
 Grouping 4-bit CLA blocks with group generate (=G_grp=) and group
 propagate (=P_grp=) avoids fan-in blowup and cuts 32-bit delay to
@@ -173,33 +291,105 @@ A 32-bit MIPS ALU cascades 32 1-bit slices. Each slice computes =AND=,
 MUX selected by 2-bit =Operation=. =B_invert= feeds =~B_i= (with
 =CarryIn_0= at =1=) for =SUB= and =SLT=.
 
-#+NAME: alu-1bit-slice
-#+BEGIN_SRC diagram
-               B_invert
-                  |
-                  v
-              +-------+               CarryIn
-  B_i --+---->|0      |                  |
-        |     | 2:1   |--> B_eff         |          Operation (2-bit)
-        +-[~]>|1 MUX  |                  |                  |
-              +-------+                  |                  v
-                                         |               +-----+
-              +-----+                    |               |     |
-  A_i --+---->| AND |--------------------|-------------->|00   |
-  B_eff |---->|     |                    |               |     |
-        |     +-----+                    |               |     |
-        |     +-----+                    |               |     |
-        +---->| OR  |--------------------|-------------->|01   |
-  B_eff |---->|     |                    |               | 4:1 |-> Result_i
-        |     +-----+                    v               | MUX |
-        |                       +--------------+         |     |
-        +---------------------->| A    Cin     |         |     |
-  B_eff ----------------------->| B Full Adder |-------->|10   |
-                                |     Cout     |         |     |
-                                +--------------+         |     |
-                                       |        Less --->|11   |
-                                       v                 +-----+
-                                   CarryOut
+#+CAPTION: 1-bit MIPS ALU slice with B-invert 2:1 MUX, parallel AND / OR / Full Adder units, and 4:1 result MUX (=Operation[1:0]=, with =11= selecting =Less=).
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2"
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(30))
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let gray = luma(140)
+#let gray-fill = luma(245)
+#let mono = "DejaVu Sans Mono"
+#let m(s) = text(font: mono, s)
+
+#cetz.canvas(length: 1cm, {
+  import cetz.draw: *
+
+  // ---------- 2:1 B-invert mux ----------
+  rect((2.70, 2.60), (4.50, 3.80), radius: 3pt, fill: brown-fill, stroke: 1.1pt + brown)
+  content((3.60, 3.20), [#align(center)[*2:1* \ *MUX*]])
+  rect((2.70, 4.20), (4.40, 4.75), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((3.55, 4.475), [#m("B_invert")])
+  rect((2.60, 1.35), (3.60, 1.85), radius: 2pt, fill: teal-soft, stroke: 1pt + teal)
+  content((3.10, 1.60), [*NOT*])
+
+  // ---------- gates ----------
+  rect((5.60, 4.70), (7.30, 5.70), radius: 3pt, fill: teal-fill, stroke: 1pt + teal)
+  content((6.45, 5.20), [*AND*])
+  rect((5.60, 3.60), (7.30, 4.60), radius: 3pt, fill: teal-fill, stroke: 1pt + teal)
+  content((6.45, 4.10), [*OR*])
+  rect((5.60, 1.40), (7.80, 2.60), radius: 3pt, fill: teal-fill, stroke: 1.2pt + teal)
+  content((6.60, 2.00), [*Full Adder*])
+
+  // ---------- small sources ----------
+  rect((0.35, 4.70), (1.65, 5.30), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((1.00, 5.00), [$A_i$])
+  rect((0.35, 2.90), (1.65, 3.50), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((1.00, 3.20), [$B_i$])
+  rect((5.95, 2.78), (7.25, 3.42), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((6.60, 3.06), [$C_"in"$])
+  rect((5.90, 0.44), (7.20, 1.16), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((6.60, 0.76), [$C_"out"$])
+  rect((5.85, -0.58), (6.95, -0.02), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((6.40, -0.30), [#m("Less")])
+
+  // ---------- 4:1 result mux ----------
+  rect((8.90, -0.95), (11.50, 5.95), radius: 4pt, fill: brown-fill, stroke: 1.2pt + brown)
+  content((10.20, 2.50), [#align(center)[*4:1* \ *MUX*]])
+  content((9.20, 5.20), [00], anchor: "west")
+  content((9.20, 4.10), [01], anchor: "west")
+  content((9.20, 2.00), [10], anchor: "west")
+  content((9.20, -0.30), [11], anchor: "west")
+  rect((8.70, 6.50), (11.70, 7.10), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((10.20, 6.80), [#m("Operation[1:0]")])
+  rect((12.10, 2.15), (14.20, 2.85), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((13.15, 2.50), [$"Result"_i$])
+
+  // ---------- A_i distribution ----------
+  line((1.65, 5.00), (5.60, 5.00), stroke: 1pt + teal, mark: (end: ">"))
+  circle((4.70, 5.00), radius: 1.5pt, fill: teal, stroke: none)
+  line((4.70, 5.00), (4.70, 1.80), stroke: 1pt + teal)
+  line((4.70, 3.90), (5.60, 3.90), stroke: 1pt + teal, mark: (end: ">"))
+  line((4.70, 1.80), (5.60, 1.80), stroke: 1pt + teal, mark: (end: ">"))
+
+  // ---------- B_i into inverter mux ----------
+  line((1.65, 3.20), (2.70, 3.20), stroke: 1pt + teal, mark: (end: ">"))
+  circle((2.20, 3.20), radius: 1.5pt, fill: teal, stroke: none)
+  content((2.40, 3.50), [0])
+  line((2.20, 3.20), (2.20, 1.60), (2.60, 1.60), stroke: 1pt + teal, mark: (end: ">"))
+  line((3.60, 1.60), (3.90, 1.60), (3.90, 2.60), stroke: 1pt + teal, mark: (end: ">"))
+  content((3.74, 2.22), [1], anchor: "east")
+  line((3.55, 4.20), (3.55, 3.80), stroke: 1pt + coral, mark: (end: ">"))
+
+  // ---------- B' distribution ----------
+  line((4.50, 3.20), (5.00, 3.20), stroke: 1.1pt + teal)
+  circle((5.00, 3.20), radius: 1.5pt, fill: teal, stroke: none)
+  line((5.00, 2.20), (5.00, 5.40), stroke: 1.1pt + teal)
+  line((5.00, 5.40), (5.60, 5.40), stroke: 1.1pt + teal, mark: (end: ">"))
+  line((5.00, 4.30), (5.60, 4.30), stroke: 1.1pt + teal, mark: (end: ">"))
+  line((5.00, 2.20), (5.60, 2.20), stroke: 1.1pt + teal, mark: (end: ">"))
+
+  // ---------- carry chain ----------
+  line((6.60, 2.78), (6.60, 2.60), stroke: 1pt + brown, mark: (end: ">"))
+  line((6.60, 1.40), (6.60, 1.16), stroke: 1pt + brown, mark: (end: ">"))
+
+  // ---------- results into the 4:1 mux ----------
+  line((7.30, 5.20), (8.90, 5.20), stroke: 1pt + teal, mark: (end: ">"))
+  line((7.30, 4.10), (8.90, 4.10), stroke: 1pt + teal, mark: (end: ">"))
+  line((7.80, 2.00), (8.90, 2.00), stroke: 1pt + teal, mark: (end: ">"))
+  content((8.25, 2.24), [$"Sum"$])
+  line((6.95, -0.30), (8.90, -0.30), stroke: 1pt + gray, mark: (end: ">"))
+  line((10.20, 6.50), (10.20, 5.95), stroke: 1pt + coral, mark: (end: ">"))
+  line((11.50, 2.50), (12.10, 2.50), stroke: 1.2pt + teal, mark: (end: ">"))
+})
 #+END_SRC
 
 Three additions complete the 32-bit MIPS ALU:
@@ -284,6 +474,87 @@ int main(void) {
 
 * Sequential storage: latches, flip-flops, and the Register File
 
+#+NAME: fig-sync-timing
+#+CAPTION: Synchronous register-to-register setup and hold timing constraints.
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2"
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  align(center, cetz.canvas(length: 1cm, {
+    import cetz.draw: *
+
+    // Vertical clock-edge reference lines
+    line((1.5, 0.2), (1.5, 4.3), stroke: (paint: luma(130), thickness: 0.7pt, dash: "dashed"))
+    line((10.5, 0.2), (10.5, 4.3), stroke: (paint: luma(130), thickness: 0.7pt, dash: "dashed"))
+
+    // Clock waveform (CLK)
+    content((0.6, 3.6), [*CLK*], anchor: "east")
+    line(
+      (0.8, 3.3), (1.5, 3.3), (1.5, 3.9), (6.0, 3.9),
+      (6.0, 3.3), (10.5, 3.3), (10.5, 3.9), (11.2, 3.9),
+      stroke: 1.4pt + rgb("#8A5A44"),
+    )
+    content((1.5, 4.56), text(size: 8pt, fill: rgb("#8A5A44"))[Launch Edge])
+    content((10.5, 4.56), text(size: 8pt, fill: rgb("#8A5A44"))[Capture Edge])
+
+    // T_clk span
+    line((1.5, 2.9), (10.5, 2.9), stroke: 1pt + rgb("#8A5A44"), mark: (start: ">", end: ">"))
+    content((6.0, 3.12), text(size: 8pt, weight: "bold", fill: rgb("#8A5A44"))[$t_"clk"$])
+
+    // Data path timeline (FF1 -> Comb -> FF2)
+    content((0.6, 1.9), [*Path*], anchor: "east")
+
+    // t_clk-q block
+    rect((1.5, 1.55), (3.0, 2.25), fill: rgb("#FAF6F2"), stroke: 1.1pt + rgb("#8A5A44"), radius: 2pt)
+    content((2.25, 1.9), text(size: 8pt, fill: rgb("#8A5A44"))[$t_"clk-q"$])
+
+    // t_comb block (showing min & max)
+    rect((3.0, 1.55), (8.2, 2.25), fill: rgb("#E6F4F1"), stroke: 1.1pt + rgb("#1A9988"), radius: 2pt)
+    line((4.1, 1.55), (4.1, 2.25), stroke: (paint: rgb("#1A9988"), thickness: 0.9pt, dash: "dashed"))
+    content((3.55, 1.9), text(size: 8pt, fill: rgb("#1A9988"))[min])
+    content((6.15, 1.9), text(size: 8pt, weight: "bold", fill: rgb("#1A9988"))[$t_"comb,max"$])
+
+    // Slack region
+    rect((8.2, 1.55), (9.25, 2.25), fill: rgb("#F2F8F6"), stroke: (paint: luma(130), thickness: 0.7pt, dash: "dotted"))
+    content((8.725, 1.9), text(size: 8pt, fill: luma(130))[slack])
+
+    // t_setup window before capture edge
+    rect((9.25, 1.55), (10.5, 2.25), fill: rgb("#FDF3F0"), stroke: 1.2pt + rgb("#C2553F"), radius: 2pt)
+    content((9.875, 1.9), text(size: 8pt, weight: "bold", fill: rgb("#C2553F"))[$t_"setup"$])
+
+    // t_hold window after launch edge (for next-stage capture check)
+    content((0.6, 0.75), [*Hold*], anchor: "east")
+    rect((1.5, 0.45), (3.4, 1.05), fill: rgb("#FDF3F0"), stroke: 1.2pt + rgb("#C2553F"), radius: 2pt)
+    content((2.45, 0.75), text(size: 8pt, weight: "bold", fill: rgb("#C2553F"))[$t_"hold"$])
+
+    // Fastest arrival indicator
+    line((1.5, 1.25), (4.1, 1.25), stroke: 1pt + rgb("#1A9988"), mark: (end: ">"))
+    content((4.25, 1.25), text(size: 8pt, fill: rgb("#1A9988"))[earliest new data ($t_"clk-q" + t_"comb,min"$)], anchor: "west")
+  })),
+
+  // Constraint cards
+  grid(
+    columns: (218pt, 218pt),
+    gutter: 10pt,
+    rect(fill: rgb("#F2F8F6"), stroke: 1pt + rgb("#1A9988"), radius: 5pt, inset: 7pt, width: 100%)[
+      #text(weight: "bold", fill: rgb("#1A9988"))[Setup Constraint (Max Delay)] \
+      $t_"clk" >= t_"clk-q" + t_"comb,max" + t_"setup"$ \
+      #text(size: 8pt, fill: luma(130))[Caps max clock frequency; fix by slowing clock or pipelining.]
+    ],
+    rect(fill: rgb("#FDF3F0"), stroke: 1pt + rgb("#C2553F"), radius: 5pt, inset: 7pt, width: 100%)[
+      #text(weight: "bold", fill: rgb("#C2553F"))[Hold Constraint (Min Delay)] \
+      $t_"clk-q" + t_"comb,min" >= t_"hold"$ \
+      #text(size: 8pt, fill: luma(130))[Independent of $t_"clk"$; fix only by adding delay buffers.]
+    ],
+  ),
+)
+#+END_SRC
+
 State elements use cross-coupled feedback to retain bits. Stepping from
 an S-R latch to an edge-triggered D flip-flop removes illegal states
 and feedback races.
@@ -314,15 +585,69 @@ with =~D * WE=, blocking the forbidden state. Because it is
 Cascading two gated D latches with opposite clock polarities creates an
 *edge-triggered* D flip-flop:
 
-#+NAME: master-slave-dff
-#+BEGIN_SRC diagram
-           +------------+       +------------+
-  D ------>| D   Master |       | D    Slave |------> Q
-           |    D Latch |--Qm-->|    D Latch |
-      +--->| WE         |       | WE         |------> ~Q
-      |    +------------+       +------------+
-      |                            ^
-  C --+------------[NOT]-----------+
+#+CAPTION: Falling-edge-triggered Master-Slave D Flip-Flop: clock =C= drives Master =WE= directly and Slave =WE= through a =NOT= gate.
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2"
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(30))
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let gray = luma(140)
+#let gray-fill = luma(245)
+
+#cetz.canvas(length: 1cm, {
+  import cetz.draw: *
+
+  // ---- latch bodies ----
+  rect((1.9, 1.3), (4.9, 4.0), radius: 3pt, fill: teal-fill, stroke: 1.2pt + teal)
+  rect((6.4, 1.3), (9.4, 4.0), radius: 3pt, fill: brown-fill, stroke: 1.2pt + brown)
+
+  // master pins / title
+  content((3.4, 2.55), [#align(center)[*Master* \ D Latch \ #text(size: 8pt, fill: luma(95))[(C = 1: capture)]]])
+  content((2.1, 3.55), [D], anchor: "west")
+  content((4.7, 3.55), [Q], anchor: "east")
+  content((2.45, 1.62), [WE], anchor: "west")
+  // slave pins / title
+  content((7.9, 2.6), [#align(center)[*Slave* \ D Latch \ #text(size: 8pt, fill: luma(95))[(C = 0: output)]]])
+  content((6.6, 3.55), [D], anchor: "west")
+  content((9.2, 3.55), [Q], anchor: "east")
+  content((9.2, 1.95), [#text("~Q")], anchor: "east")
+  content((6.8, 1.62), [WE], anchor: "west")
+
+  // ---- external terminals ----
+  rect((0.3, 3.2), (1.4, 3.9), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((0.85, 3.55), [*D*], anchor: "center")
+  rect((9.9, 3.2), (11.1, 3.9), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((10.5, 3.55), [*Q*], anchor: "center")
+  rect((9.9, 1.6), (11.1, 2.3), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((10.5, 1.95), [#text(weight: "bold", "~Q")], anchor: "center")
+
+  // clock input
+  rect((0.2, 0.2), (1.85, 0.9), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((1.02, 0.55), [*C* (Clk)], anchor: "center")
+
+  // ---- wires ----
+  line((1.4, 3.55), (1.9, 3.55), stroke: 1pt + teal, mark: (end: ">"))
+  line((4.9, 3.55), (6.4, 3.55), stroke: 1.1pt + teal, mark: (end: ">"))
+  content((5.65, 3.75), [$Q_m$])
+  line((9.4, 3.55), (9.9, 3.55), stroke: 1.1pt + brown, mark: (end: ">"))
+  line((9.4, 1.95), (9.9, 1.95), stroke: 1.1pt + brown, mark: (end: ">"))
+
+  // clock bus
+  line((1.85, 0.55), (2.9, 0.55), stroke: 1.1pt + coral, mark: (end: ">"))
+  circle((2.0, 0.55), radius: 1.5pt, fill: coral, stroke: none)
+  line((2.0, 0.55), (2.0, 0.75), (2.65, 0.75), (2.65, 1.3), stroke: 1.1pt + coral, mark: (end: ">"))
+  content((2.5, 1.02), [C], anchor: "east")
+  rect((2.9, 0.3), (3.9, 0.8), radius: 2pt, fill: coral-fill, stroke: 1pt + coral)
+  content((3.4, 0.55), [*NOT*])
+  line((3.9, 0.55), (7.0, 0.55), (7.0, 1.3), stroke: 1.1pt + coral, mark: (end: ">"))
+  content((6.55, 0.72), [#text("~C")], anchor: "east")
+})
 #+END_SRC
 
 While =C= is =1=, the Master tracks =D= while the Slave holds the prior
@@ -336,30 +661,89 @@ Thirty-two edge-triggered 32-bit registers (with =$0= hardwired to =0=),
 two 32:1 read MUXes, and a 5-to-32 write decoder gated by =RegWrite=
 build the MIPS Register File:
 
-#+NAME: regfile-schematic
-#+BEGIN_SRC diagram
-WriteReg (5b) -> [ 5-to-32 Decoder ]  (line 0 unused: $0 hardwired to 0)
-                        |        |
-RegWrite -------------+-AND .. +-AND
-                      |        |
-                     WE1      WE31
-                      v        v
-              +---+ +---+    +----+
-              | $0| | $1| .. | $31| <--- WriteData (32-bit) + Clk
-              | =0| |reg|    | reg|
-              +---+ +---+    +----+
-                |     |        |
-                +-----+--------+---------+
-                |                        |
-                v                        v
-           +---------+              +---------+
-ReadReg1 ->| 32:1    |              | 32:1    |<- ReadReg2 (5b, rt)
-(5b, rs)   |  MUX 1  |              |  MUX 2  |
-           +---------+              +---------+
-                |                        |
-                v                        v
-            ReadData1                ReadData2
-            (32-bit)                 (32-bit)
+#+CAPTION: MIPS Register File internal schematic: 5-to-32 Decoder gated by =RegWrite=, 32 x 32-bit registers (=$0= hardwired to 0), and dual 32:1 MUX read ports selected by =rs= and =rt=.
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2"
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(30))
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let gray = luma(140)
+#let gray-fill = luma(245)
+#let mono = "DejaVu Sans Mono"
+#let m(s) = text(font: mono, size: 8pt, s)
+
+#cetz.canvas(length: 1cm, {
+  import cetz.draw: *
+
+  // ---- inputs ----
+  rect((0.30, 5.20), (2.10, 6.20), radius: 2pt, fill: brown-fill, stroke: 0.9pt + brown)
+  content((1.20, 5.70), [#align(center)[#m("WriteReg") \ (5b)]])
+  rect((0.30, 3.85), (2.10, 4.85), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((1.20, 4.35), [#align(center)[#m("RegWrite") \ (1b)]])
+  rect((0.30, 0.85), (2.10, 1.85), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((1.20, 1.35), [#align(center)[#m("WriteData") \ (32b)]])
+
+  // ---- decode + write enable ----
+  rect((2.60, 5.00), (4.20, 6.20), radius: 3pt, fill: brown-fill, stroke: 1.1pt + brown)
+  content((3.40, 5.60), [#align(center)[*5-to-32* \ Decoder]])
+  rect((4.80, 5.00), (6.65, 6.20), radius: 3pt, fill: coral-fill, stroke: 1.1pt + coral)
+  content((5.725, 5.60), [#align(center)[*32× AND* \ (Write En)]])
+
+  // ---- register bank ----
+  rect((7.55, 2.80), (10.80, 6.35), radius: 4pt, fill: brown-fill, stroke: 1.2pt + brown)
+  content((9.175, 6.08), [*32 × 32b Regs*])
+  rect((7.90, 5.05), (10.45, 5.55), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((9.175, 5.30), [#m("$0 = 0") (const)])
+  rect((7.90, 4.10), (10.45, 4.60), radius: 2pt, fill: teal-soft, stroke: 0.9pt + teal)
+  content((9.175, 4.35), [#m("$1 .. $30") (32b)])
+  rect((7.90, 3.15), (10.45, 3.65), radius: 2pt, fill: teal-soft, stroke: 0.9pt + teal)
+  content((9.175, 3.40), [#m("$31") (32b)])
+
+  // ---- read muxes ----
+  rect((12.70, 5.10), (14.35, 6.10), radius: 3pt, fill: teal-fill, stroke: 1.1pt + teal)
+  content((13.525, 5.60), [#align(center)[*32:1 MUX* \ (Port 1)]])
+  rect((12.70, 2.60), (14.35, 3.60), radius: 3pt, fill: teal-fill, stroke: 1.1pt + teal)
+  content((13.525, 3.10), [#align(center)[*32:1 MUX* \ (Port 2)]])
+  rect((12.70, 6.70), (14.35, 7.40), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((13.525, 7.05), [#m("rs") (5b)])
+  rect((12.70, 1.30), (14.35, 2.00), radius: 2pt, fill: coral-fill, stroke: 0.9pt + coral)
+  content((13.525, 1.65), [#m("rt") (5b)])
+  rect((14.90, 5.10), (16.70, 6.10), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((15.80, 5.60), [#align(center)[#m("ReadData1") \ (32b)]])
+  rect((14.90, 2.60), (16.70, 3.60), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((15.80, 3.10), [#align(center)[#m("ReadData2") \ (32b)]])
+
+  // ---- wires ----
+  line((2.10, 5.60), (2.60, 5.60), stroke: 1pt + brown, mark: (end: ">"))
+  line((4.20, 5.60), (4.80, 5.60), stroke: 1pt + brown, mark: (end: ">"))
+  content((4.50, 5.90), [32])
+  // RegWrite -> AND
+  line((2.10, 4.35), (5.20, 4.35), (5.20, 5.00), stroke: 1pt + coral, mark: (end: ">"))
+  // AND -> bank WE
+  line((6.65, 5.60), (6.95, 5.60), (6.95, 4.35), (7.55, 4.35), stroke: 1pt + coral, mark: (end: ">"))
+  content((7.08, 5.86), [WE])
+  // WriteData -> bank
+  line((2.10, 1.35), (9.175, 1.35), (9.175, 2.80), stroke: 1.1pt + teal, mark: (end: ">"))
+  content((5.60, 1.60), [32b to #m("$1..$31")])
+  // read bus
+  line((10.80, 4.35), (11.85, 4.35), stroke: (paint: teal, thickness: 1.2pt, dash: "dashed"))
+  circle((11.85, 4.35), radius: 1.5pt, fill: teal, stroke: none)
+  line((11.85, 4.35), (11.85, 5.60), (12.70, 5.60), stroke: 1.1pt + teal, mark: (end: ">"))
+  line((11.85, 4.35), (11.85, 3.10), (12.70, 3.10), stroke: 1.1pt + teal, mark: (end: ">"))
+  content((11.35, 4.86), [#align(center)[32× \ 32b]])
+  // selectors + data out
+  line((13.525, 6.70), (13.525, 6.10), stroke: 1pt + coral, mark: (end: ">"))
+  line((13.525, 2.00), (13.525, 2.60), stroke: 1pt + coral, mark: (end: ">"))
+  line((14.35, 5.60), (14.90, 5.60), stroke: 1.1pt + teal, mark: (end: ">"))
+  line((14.35, 3.10), (14.90, 3.10), stroke: 1.1pt + teal, mark: (end: ">"))
+})
 #+END_SRC
 
 * Synchronous timing discipline and clock skew
@@ -375,10 +759,14 @@ Six parameters govern every register-to-register path:
 
 ** Setup and hold inequalities (with clock skew)
 
+$$ T_"clk" >= t_"cq" + "t_""pd,max" + t_"setup" + t_"skew" $$
+
+$$ t_"cq" + "t_""cd,min" >= t_"hold" + t_"skew" $$
+
 | Check | Inequality | Fix for violation |
 |-------+------------+-------------------|
-| Setup | ~T_clk >= t_cq + t_pd_max + t_setup + t_skew~ | Slow clock or pipeline |
-| Hold | ~t_cq + t_cd_min >= t_hold + t_skew~ | Add fast-path buffers |
+| Setup | $T_"clk" >= t_"cq" + "t_""pd,max" + t_"setup" + t_"skew"$ | Slow clock or pipeline |
+| Hold | $t_"cq" + "t_""cd,min" >= t_"hold" + t_"skew"$ | Add fast-path buffers |
 
 Because =T_clk= never enters the hold check, slowing the clock fixes
 setup violations but *never* fixes hold violations.
@@ -388,11 +776,11 @@ setup violations but *never* fixes hold violations.
 Suppose =t_cq= is =30 ps=, =t_pd_max= is =200 ps=, =t_cd_min= is
 =25 ps=, =t_setup= is =20 ps=, and =t_hold= is =40 ps=:
 
-- *Zero skew (=t_skew= at =0 ps=):* =T_clk_min= is =30 + 200 + 20=,
-  giving =250 ps= and =f_max= at =4.00 GHz=. Hold check: =30 + 25= is
-  ~55 ps >= 40 ps~ (passes with =15 ps= margin).
+- *Zero skew (=t_skew= at =0 ps=):* =T_clk_min= is $30 + 200 + 20$,
+  giving =250 ps= and =f_max= at =4.00 GHz=. Hold check: $30 + 25$ is
+  $55 "ps" >= 40 "ps"$ (passes with =15 ps= margin).
 - *With =t_skew= at =20 ps=:* =T_clk_min= rises to =270 ps=, dropping
-  =f_max= to =3.70 GHz=. Hold check: ~30 + 25 = 55 ps < 40 + 20 = 60 ps~
+  =f_max= to =3.70 GHz=. Hold check: $30 + 25 = 55 "ps" < 40 + 20 = 60 "ps"$
   (*fails* hold by =5 ps=). Add at least =5 ps= of buffer delay on the
   fast path or cut clock skew.
 
@@ -401,19 +789,139 @@ Suppose =t_cq= is =30 ps=, =t_pd_max= is =200 ps=, =t_cd_min= is
 An FSM pairs a *State Register* (D flip-flops) with combinational
 *Next-State Logic* and *Output Logic*.
 
-#+NAME: fsm-architecture
-#+BEGIN_SRC diagram
-            +-----------------------------------------------+
-            |               (Mealy path only)               |
-            |                                               v
-            |      +------------+   +----------+      +----------+
-  Inputs ---+----->| Next-State |-->|  State   |----->|  Output  |-> Outputs
-               +-->|   Logic    |   | Register |      |  Logic   |
-               |   +------------+   +----------+      +----------+
-               |                      ^      |
-               |              Clk ----+      |
-               +-----------------------------+
-                         CurrentState
+#+NAME: fig-moore-vs-mealy
+#+CAPTION: Moore FSM (state-only outputs) versus Mealy FSM (state + input combinational path).
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#F2F8F6")
+#let teal-box = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let gray = luma(140)
+
+#let fsm-card(title, tcolor, fill, formula, note, mealy: false) = rect(
+  width: 456pt, fill: fill, stroke: 1pt + tcolor, radius: 6pt, inset: 9pt,
+)[
+  #align(center)[
+    #text(size: 9pt, weight: "bold", fill: tcolor)[#title] \
+    #text(size: 8pt, fill: luma(120))[#formula]
+  ]
+  #v(8pt)
+  #align(center)[
+    #diagram(
+      spacing: (60pt, 18pt),
+      node-shape: "rect",
+      node-corner-radius: 4pt,
+      node-inset: 5pt,
+      edge-stroke: 1pt + gray,
+
+      node((-1, 0), stroke: none, fill: none, inset: 2pt)[*In*],
+      node((0, 0), fill: brown-fill, stroke: 1pt + brown)[
+        #align(center)[#text(size: 8pt)[Next-State \ Logic]]
+      ],
+      node((1, 0), fill: teal-box, stroke: 1.2pt + teal)[
+        #align(center)[#text(size: 8pt, weight: "bold")[State \ Reg]]
+      ],
+      node((2, 0), fill: brown-fill, stroke: 1pt + brown)[
+        #align(center)[#text(size: 8pt)[Output \ Logic]]
+      ],
+      node((3, 0), stroke: none, fill: none, inset: 2pt)[*Out*],
+
+      edge((-1, 0), (0, 0), "-|>", stroke: 1pt + brown),
+      edge((0, 0), (1, 0), "-|>"),
+      edge((1, 0), (2, 0), "-|>", stroke: 1.1pt + teal),
+      edge((2, 0), (3, 0), "-|>", stroke: 1.1pt + teal),
+      edge((1, 0), (1, 1), (0, 1), (0, 0), "-|>", stroke: 0.9pt + gray),
+      if mealy {
+        edge((-1, 0), (-1, -1), (2, -1), (2, 0), "-|>",
+          stroke: (paint: coral, thickness: 1.1pt, dash: "dashed"))
+      },
+    )
+  ]
+  #v(6pt)
+  #align(center)[#text(size: 8pt, fill: luma(120))[#note]]
+]
+
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  fsm-card(
+    [Moore FSM], teal, teal-fill,
+    [Output = $f("Current State")$ only],
+    [Glitch-free & synchronous; reacts 1 cycle later.],
+  ),
+  fsm-card(
+    [Mealy FSM], coral, coral-fill,
+    [Output = $f("Current State", "Input")$],
+    [Reacts in the same cycle; can glitch if input glitches.],
+    mealy: true,
+  ),
+)
+#+END_SRC
+
+#+CAPTION: Moore vs. Mealy Finite State Machine architecture: =CurrentState= feeds back to Next-State Logic, while the dashed coral path from Inputs to Output Logic exists only in a Mealy FSM.
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2"
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(30))
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let gray = luma(140)
+#let gray-fill = luma(245)
+#let mono = "DejaVu Sans Mono"
+#let m(s) = text(font: mono, s)
+
+#cetz.canvas(length: 1cm, {
+  import cetz.draw: *
+
+  // blocks
+  rect((0.30, 2.15), (1.80, 2.85), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((1.05, 2.50), [*Inputs*])
+  rect((2.25, 1.75), (4.55, 3.25), radius: 3pt, fill: teal-fill, stroke: 1pt + teal)
+  content((3.40, 2.50), [#align(center)[*Next-State* \ *Logic* \ #text(size: 8pt, fill: luma(95))[(Combinational)]]])
+  rect((6.50, 1.75), (8.70, 3.25), radius: 3pt, fill: brown-fill, stroke: 1.2pt + brown)
+  content((7.60, 2.50), [#align(center)[*State* \ *Register* \ #text(size: 8pt, fill: luma(95))[(D Flip-Flops)]]])
+  rect((12.15, 1.75), (14.45, 3.25), radius: 3pt, fill: teal-fill, stroke: 1pt + teal)
+  content((13.30, 2.50), [#align(center)[*Output* \ *Logic* \ #text(size: 8pt, fill: luma(95))[(Combinational)]]])
+  rect((14.90, 2.15), (16.50, 2.85), radius: 2pt, fill: gray-fill, stroke: 0.9pt + gray)
+  content((15.70, 2.50), [*Outputs*])
+  rect((7.60, 0.75), (8.45, 1.35), radius: 2pt, fill: brown-fill, stroke: 0.9pt + brown)
+  content((8.02, 1.05), [*Clk*])
+
+  // main data path
+  line((1.80, 2.50), (2.25, 2.50), stroke: 1.1pt + teal, mark: (end: ">"))
+  circle((2.02, 2.50), radius: 1.4pt, fill: teal, stroke: none)
+  line((4.55, 2.50), (6.50, 2.50), stroke: 1.1pt + teal, mark: (end: ">"))
+  content((5.52, 2.88), [#m("NextState")])
+  line((8.70, 2.50), (12.15, 2.50), stroke: 1.1pt + brown, mark: (end: ">"))
+  circle((9.35, 2.50), radius: 1.4pt, fill: brown, stroke: none)
+  content((10.75, 2.88), [#m("CurrentState")])
+  line((14.45, 2.50), (14.90, 2.50), stroke: 1.1pt + teal, mark: (end: ">"))
+
+  // clock
+  line((8.02, 1.35), (8.02, 1.75), stroke: 1pt + brown, mark: (end: ">"))
+
+  // feedback loop
+  line((9.35, 2.50), (9.35, 0.45), (3.40, 0.45), (3.40, 1.75), stroke: 1.1pt + brown, mark: (end: ">"))
+  content((6.30, 0.18), [#m("CurrentState feedback")])
+
+  // Mealy direct path
+  line((2.02, 2.50), (2.02, 4.00), (13.30, 4.00), (13.30, 3.25),
+    stroke: (paint: coral, thickness: 1.2pt, dash: "dashed"), mark: (end: ">"))
+  content((7.70, 4.30), text(fill: coral, weight: "bold")[Mealy direct path (absent in Moore)])
+})
 #+END_SRC
 
 | Type | Output function | Timing | Trade-off |
@@ -446,11 +954,39 @@ Solve each problem under timed conditions before checking the answer.
 #+BEGIN_SOLUTION
 - *Q1 (De Morgan's Law):* =~A * ~(B * ~C)= reduces to =~A * (~B + C)=.
 - *Q2 (4-var K-map with don't-cares):* all eight even minterms form one 8-cell group where =D= is =0=, so =F= equals =~D=.
-- *Q3 (CLA carries):* ~G_0=1, P_0=1, G_1=0, P_1=1~; =C_1= gives =1 + 1*0= (=1=) and =C_2= gives =0 + 1*1 + 1*1*0= (=1=).
-- *Q4 (Timing with skew):* =T_clk_min= is =410 ps= (=f_max= is =2.44 GHz=); hold ~40 + 25 = 65 ps < 70 ps~ (*fails* by =5 ps=).
-- *Q5 (MIPS ALU and branches):* =0110= (=SUB=); the =Zero= flag (=1= when =A - B= is =0=).
+- *Q3 (CLA carries):* ~G_0=1, P_0=1, G_1=0, P_1=1~; =C_1= gives $1 + 1*0$ (=1=) and =C_2= gives $0 + 1*1 + 1*1*0$ (=1=).
+- *Q4 (Timing with skew):* =T_clk_min= is =410 ps= (=f_max= is =2.44 GHz=); hold $40 + 25 = 65 "ps" < 70 "ps"$ (*fails* by =5 ps=).
+- *Q5 (MIPS ALU and branches):* =0110= (=SUB=); the =Zero= flag (=1= when $A - B$ is =0=).
 - *Q6 (Moore vs Mealy):* Moore outputs depend only on the State Register, so inputs must latch into the next state on a clock edge first.
 #+END_SOLUTION
+
+#+NAME: ex-demorgan-truth
+#+EXERCISE: Verify De Morgan's Law across all 4 input pairs
+#+CHECK: PASS: 4/4
+#+BEGIN_SRC c
+#include <stdio.h>
+
+int main(void) {
+  int passed = 0;
+  for (int a = 0; a <= 1; a++) {
+    for (int b = 0; b <= 1; b++) {
+      int lhs = !(a && b);
+      int rhs = (!a) || (!b);
+      if (lhs == rhs) passed++;
+    }
+  }
+  printf("PASS: %d/4\n", passed);
+  return 0;
+}
+#+END_SRC
+#+RESULTS:
+: PASS: 4/4
+
+#+BEGIN_HINT
+*De Morgan's duality* lets you push an inversion bubble through a gate by flipping the operator:
+- =NAND= ($overline(A dot B) = overline(A) + overline(B)$) is identical to an *inverted-input =OR=*.
+- =NOR= ($overline(A + B) = overline(A) dot overline(B)$) is identical to an *inverted-input =AND=*.
+#+END_HINT
 
 * Common traps
 

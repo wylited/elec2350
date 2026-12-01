@@ -3,6 +3,87 @@
 
 Hardware speed claims have no meaning until you specify which clock you are reading, which workload is running, and which metric defines faster. ELEC2350 Lecture 5 replaces informal speed claims with four exact tools: the Iron Law of CPU Performance, weighted average CPI, Amdahl's Law, and dynamic memory-access counting.
 
+* What actually matters
+
+- *Iron Law of CPU Performance* ($T_"CPU" = "IC" times "CPI" times T_"clk"$): separates what algorithms and compilers control ($"IC"$), what the ISA ([[mips-isa-and-arithmetic]]) and microarchitecture ([[single-cycle-datapath-and-control]], [[multicycle-and-pipelining]]) control ($"CPI"$), and what circuit timing controls ($T_"clk"$), so you never confuse raw clock rate with actual execution speed.
+- *Amdahl's Law* ($S = 1 / ((1 - p) + p / s)$): proves that accelerating a fraction $p$ of execution time hits a hard asymptotic ceiling of $1 / (1 - p)$; making the common case fast always beats over-optimizing rare operations like [[multiply-divide-and-ieee754]] while ignoring frequent stalls in [[pipeline-hazards-and-forwarding]].
+- *Weighted CPI and real-time benchmarking*: real workloads mix instruction classes with different cycle costs, so always compute $"CPI" = sum f_i times "CPI"_i$ and compare total execution time rather than GHz or MIPS—the same weighted-average pattern you will reuse for cache miss penalties in [[memory-hierarchy-and-finals-gym]].
+
+#+NAME: fig-amdahl-speedup
+#+CAPTION: Amdahl's Law speedup curves and asymptotic ceilings for p = 0.50, 0.75, and 0.90.
+#+BEGIN_SRC typst :results svg
+#import "@preview/lilaq:0.6.0" as lq
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let xs = range(0, 191).map(i => 1.0 + i * 0.1)
+#let amdahl(p, s) = 1.0 / ((1.0 - p) + p / s)
+
+#lq.diagram(
+  width: 11.2cm,
+  height: 6.2cm,
+  title: lq.title([*Amdahl's Law: Overall Speedup vs. Local Speedup*], pad: 7pt),
+  xlabel: [Local Enhancement Speedup $s$],
+  ylabel: [Overall Speedup $S$],
+  xlim: (1, 20),
+  ylim: (0, 11.2),
+  yaxis: (tick-distance: 2),
+  legend: (position: top + center, fill: white, inset: 4pt),
+
+  // Asymptotic ceilings
+  lq.plot(
+    (1, 20), (10, 10),
+    stroke: (paint: rgb("#1A9988"), thickness: 0.9pt, dash: "dashed"),
+    mark: none,
+  ),
+  lq.plot(
+    (1, 20), (4, 4),
+    stroke: (paint: rgb("#8A5A44"), thickness: 0.9pt, dash: "dashed"),
+    mark: none,
+  ),
+  lq.plot(
+    (1, 20), (2, 2),
+    stroke: (paint: rgb("#C2553F"), thickness: 0.9pt, dash: "dashed"),
+    mark: none,
+  ),
+
+  // Speedup curves
+  lq.plot(
+    xs,
+    xs.map(s => amdahl(0.90, s)),
+    label: [#h(1.5pt)$p = 0.90$ (ceiling $10 times$)],
+    stroke: 1.8pt + rgb("#1A9988"),
+    mark: none,
+  ),
+  lq.plot(
+    xs,
+    xs.map(s => amdahl(0.75, s)),
+    label: [#h(1.5pt)$p = 0.75$ (ceiling $4 times$)],
+    stroke: 1.8pt + rgb("#8A5A44"),
+    mark: none,
+  ),
+  lq.plot(
+    xs,
+    xs.map(s => amdahl(0.50, s)),
+    label: [#h(1.5pt)$p = 0.50$ (ceiling $2 times$)],
+    stroke: 1.8pt + rgb("#C2553F"),
+    mark: none,
+  ),
+
+  // Ceiling annotations
+  lq.place(19.7, 10.5, align: right)[
+    #text(size: 8pt, fill: rgb("#1A9988"))[*$10 times$ limit*]
+  ],
+  lq.place(19.7, 4.6, align: right)[
+    #text(size: 8pt, fill: rgb("#8A5A44"))[*$4 times$ limit*]
+  ],
+  lq.place(19.7, 2.6, align: right)[
+    #text(size: 8pt, fill: rgb("#C2553F"))[*$2 times$ limit*]
+  ],
+)
+#+END_SRC
+
 * Response time, throughput, and relative performance
 
 Computer architects separate performance into two distinct quantities:
@@ -12,14 +93,11 @@ Computer architects separate performance into two distinct quantities:
 
 Replacing a processor with a faster core improves both response time and throughput. Adding more cores improves throughput across independent jobs, but leaves single-thread response time unchanged unless software is parallelized across cores.
 
-For a single program, performance is the reciprocal of execution time: ~Perf_X = 1 / Time_X~. Comparing machine X against machine Y defines *relative performance*:
+For a single program, performance is the reciprocal of execution time: $"Perf"_X = 1 / "Time"_X$. Comparing machine X against machine Y defines *relative performance*:
 
-#+NAME: relative-perf-def
-#+BEGIN_SRC text
-Perf_X / Perf_Y = Time_Y / Time_X = n
-#+END_SRC
+$$ "Perf"_X / "Perf"_Y = "Time"_Y / "Time"_X = n $$
 
-Read exam wording with care. Stating that "X is 1.5x faster than Y" means ~Time_Y / Time_X = 1.5~, so ~Time_X = Time_Y / 1.5~ (a 33.3% reduction in time, not 1.5x less time). Conversely, a 40% reduction in execution time sets ~Time_X = 0.6 * Time_Y~, giving a speedup of ~1 / 0.6 = 1.67x~.
+Read exam wording with care. Stating that "X is 1.5x faster than Y" means $"Time"_Y / "Time"_X = 1.5$, so $"Time"_X = "Time"_Y / 1.5$ (a 33.3% reduction in time, not 1.5x less time). Conversely, a 40% reduction in execution time sets $"Time"_X = 0.6 times "Time"_Y$, giving a speedup of $1 / 0.6 = 1.67 "x"$.
 
 When timing a program on a real operating system, three nested clocks apply:
 
@@ -31,12 +109,98 @@ These three clocks always satisfy ~Elapsed time >= CPU time (user + system) >= U
 
 * The Iron Law of CPU Performance
 
-A synchronous processor steps on a periodic clock with cycle period =T_clk= (seconds per cycle) and frequency ~f_clk = 1 / T_clk~ (cycles per second, in Hz). Running a program executes =IC= dynamic instructions (instruction count) at an average cost of =CPI= clock cycles per instruction. Multiplying these three factors yields the *Iron Law of CPU Performance*:
+#+NAME: fig-iron-law
+#+CAPTION: Iron Law decomposition showing which design layer controls IC, CPI, and clock period.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
 
-#+NAME: iron-law
-#+BEGIN_SRC text
-CPU Time = IC * CPI * T_clk = (IC * CPI) / f_clk
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#diagram(
+  spacing: (10pt, 22pt),
+  node-corner-radius: 5pt,
+  edge-stroke: 1.1pt + luma(130),
+
+  // Layer 1: Controlling abstractions
+  node((0, 0), name: "algo", inset: 7pt, fill: rgb("#FAF6F2"), stroke: 1pt + rgb("#8A5A44"))[
+    #align(center)[
+      #text(weight: "bold", fill: rgb("#8A5A44"))[Algorithm & Compiler] \
+      #text(size: 8pt, fill: luma(130))[Instruction mix & optimization]
+    ]
+  ],
+  node((2, 0), name: "isa", inset: 7pt, fill: rgb("#F2F8F6"), stroke: 1pt + rgb("#1A9988"))[
+    #align(center)[
+      #text(weight: "bold", fill: rgb("#1A9988"))[ISA & Microarchitecture] \
+      #text(size: 8pt, fill: luma(130))[Datapath, pipelining, hazards]
+    ]
+  ],
+  node((4, 0), name: "tech", inset: 7pt, fill: rgb("#FDF3F0"), stroke: 1pt + rgb("#C2553F"))[
+    #align(center)[
+      #text(weight: "bold", fill: rgb("#C2553F"))[Circuit & Process Tech] \
+      #text(size: 8pt, fill: luma(130))[Critical path & transistor speed]
+    ]
+  ],
+
+  // Layer 2: Iron Law factors
+  node((0, 1), name: "ic", inset: 7pt, fill: rgb("#FAF6F2"), stroke: 1.3pt + rgb("#8A5A44"))[
+    #align(center)[
+      *Instruction Count (IC)* \
+      #text(size: 8pt, fill: luma(130))[instructions / program]
+    ]
+  ],
+  node((1, 1), stroke: none, fill: none, inset: 2pt)[
+    #text(size: 12pt, weight: "bold", fill: luma(130))[$times$]
+  ],
+  node((2, 1), name: "cpi", inset: 7pt, fill: rgb("#E6F4F1"), stroke: 1.3pt + rgb("#1A9988"))[
+    #align(center)[
+      *Cycles / Instruction (CPI)* \
+      #text(size: 8pt, fill: luma(130))[cycles / instruction]
+    ]
+  ],
+  node((3, 1), stroke: none, fill: none, inset: 2pt)[
+    #text(size: 12pt, weight: "bold", fill: luma(130))[$times$]
+  ],
+  node((4, 1), name: "clk", inset: 7pt, fill: rgb("#FDF3F0"), stroke: 1.3pt + rgb("#C2553F"))[
+    #align(center)[
+      *Clock Cycle Time $(T_"clk")$* \
+      #text(size: 8pt, fill: luma(130))[seconds / cycle]
+    ]
+  ],
+
+  // Layer 3: CPU Execution Time
+  node((2, 2), name: "cpu", inset: 9pt, fill: rgb("#1A9988"), stroke: 1.4pt + rgb("#1A9988"))[
+    #align(center)[
+      #text(weight: "bold", fill: white)[CPU Execution Time] \
+      #text(size: 8pt, fill: rgb("#E6F4F1"))[seconds / program]
+    ]
+  ],
+
+  // Controlling arrows
+  edge(vertices: ((name: <algo>, anchor: "south"), (name: <ic>, anchor: "north")), marks: "-|>", stroke: 1.1pt + rgb("#8A5A44")),
+  edge(vertices: ((name: <isa>, anchor: "south"), (name: <cpi>, anchor: "north")), marks: "-|>", stroke: 1.1pt + rgb("#1A9988")),
+  edge(vertices: ((name: <tech>, anchor: "south"), (name: <clk>, anchor: "north")), marks: "-|>", stroke: 1.1pt + rgb("#C2553F")),
+
+  // Product arrows into CPU Execution Time
+  edge(
+    vertices: ((name: <ic>, anchor: -55deg), (name: <cpu>, anchor: 125deg)),
+    marks: "-|>",
+    snap-to: (none, none),
+    stroke: 1.1pt + luma(130),
+  ),
+  edge(vertices: ((name: <cpi>, anchor: "south"), (name: <cpu>, anchor: "north")), marks: "-|>", stroke: 1.1pt + luma(130)),
+  edge(
+    vertices: ((name: <clk>, anchor: -125deg), (name: <cpu>, anchor: 55deg)),
+    marks: "-|>",
+    snap-to: (none, none),
+    stroke: 1.1pt + luma(130),
+  ),
+)
 #+END_SRC
+
+A synchronous processor steps on a periodic clock with cycle period =T_clk= (seconds per cycle) and frequency $f_"clk" = 1 / T_"clk"$ (cycles per second, in Hz). Running a program executes =IC= dynamic instructions (instruction count) at an average cost of =CPI= clock cycles per instruction. Multiplying these three factors yields the *Iron Law of CPU Performance*:
+
+$$ "CPU Time" = "IC" times "CPI" times T_"clk" = ("IC" times "CPI") / f_"clk" $$
 
 No single factor predicts execution time alone. Cutting =IC= loses if =CPI= doubles; raising =f_clk= loses if extra pipeline stalls push =CPI= up faster than frequency rises.
 
@@ -59,47 +223,43 @@ Note two frequent exam distinctions in this matrix. A *compiler* controls both =
 
 *Example 1 (L5, changing clock rate and cycle count):* Program P runs in =10 s= on Computer A at =4 GHz=. Computer B runs at =8 GHz= and requires =1.2x= as many clock cycles for P. Find Computer B's execution time and speedup.
 
-- Compute Computer A's total cycles: ~Cycles_A = 10 s * 4 GHz = 40 * 10^9 cycles~.
-- Scale cycles for Computer B: ~Cycles_B = 1.2 * 40 * 10^9 = 48 * 10^9 cycles~.
-- Divide by Computer B's clock rate: ~T_B = (48 * 10^9) / (8 * 10^9) = 10 * (4 / 8) * 1.2 = 6 s~.
-- Compute relative speedup: ~T_A / T_B = 10 / 6 = 1.67x~ faster.
+- Compute Computer A's total cycles: $"Cycles"_A = 10 "s" times 4 "GHz" = 40 times 10^9 "cycles"$.
+- Scale cycles for Computer B: $"Cycles"_B = 1.2 times 40 times 10^9 = 48 times 10^9 "cycles"$.
+- Divide by Computer B's clock rate: $T_B = (48 times 10^9) / (8 times 10^9) = 10 times (4 / 8) times 1.2 = 6 "s"$.
+- Compute relative speedup: $T_A / T_B = 10 / 6 = 1.67 "x"$ faster.
 
-*Example 2 (L5, same ISA, different microarchitectures):* Computers A and B implement the same ISA (~IC_A = IC_B = IC~). Computer A has ~T_c = 250 ps~ and ~CPI = 2.0~. Computer B has ~T_c = 500 ps~ and ~CPI = 1.2~. Determine which computer is faster and by what factor.
+*Example 2 (L5, same ISA, different microarchitectures):* Computers A and B implement the same ISA ($"IC"_A = "IC"_B = "IC"$). Computer A has $T_c = 250 "ps"$ and $"CPI" = 2.0$. Computer B has $T_c = 500 "ps"$ and $"CPI" = 1.2$. Determine which computer is faster and by what factor.
 
-- Express both runtimes using =IC=: ~Time_A = IC * 2.0 * 250 ps = 500 * IC ps~; ~Time_B = IC * 1.2 * 500 ps = 600 * IC ps~.
-- Cancel =IC=: ~Time_B / Time_A = 600 / 500 = 1.2x~. Computer A is =1.2x= faster despite its higher CPI.
+- Express both runtimes using =IC=: $"Time"_A = "IC" times 2.0 times 250 "ps" = 500 times "IC" "ps"$; $"Time"_B = "IC" times 1.2 times 500 "ps" = 600 times "IC" "ps"$.
+- Cancel =IC=: $"Time"_B / "Time"_A = 600 / 500 = 1.2 "x"$. Computer A is =1.2x= faster despite its higher CPI.
 
 * Weighted average CPI and dynamic memory accesses
 
-Different instruction classes take different numbers of cycles. Given classes ~i = 1..n~ with dynamic count =IC_i=, frequency share ~P_i = IC_i / IC~, and per-class cost =CPI_i=, overall average CPI is the weighted sum:
+Different instruction classes take different numbers of cycles. Given classes $i = 1..n$ with dynamic count =IC_i=, frequency share $P_i = "IC"_i / "IC"$, and per-class cost =CPI_i=, overall average CPI is the weighted sum:
 
-#+NAME: weighted-cpi
-#+BEGIN_SRC text
-Total Cycles = sum(IC_i * CPI_i)
-CPI          = Total Cycles / IC = sum(P_i * CPI_i)
-#+END_SRC
+$$ "Total Cycles" = "sum_"(i=1)^n "IC"_i times "CPI"_i, quad "CPI" = "Total Cycles" / "IC" = "sum_"(i=1)^n P_i times "CPI"_i $$
 
 ** Worked example: two compiler sequences (L5 p18)
 
-An ISA has three instruction classes with ~CPI_A = 1~, ~CPI_B = 2~, and ~CPI_C = 3~. A compiler can emit two alternative sequences for the same statement:
+An ISA has three instruction classes with $"CPI"_A = 1$, $"CPI"_B = 2$, and $"CPI"_C = 3$. A compiler can emit two alternative sequences for the same statement:
 
 | Sequence | Class A (1 cyc) | Class B (2 cyc) | Class C (3 cyc) | Total IC | Total Cycles | Average CPI |
 |----------+-----------------+-----------------+-----------------+----------+--------------+-------------|
 | Seq 1 | 2 | 1 | 2 | 5 | 10 | 2.0 |
 | Seq 2 | 4 | 1 | 1 | 6 | 9 | 1.5 |
 
-- Seq 1 takes ~2 * 1 + 1 * 2 + 2 * 3 = 10~ cycles across =5= instructions (~CPI = 2.0~).
-- Seq 2 takes ~4 * 1 + 1 * 2 + 1 * 3 = 9~ cycles across =6= instructions (~CPI = 1.5~).
+- Seq 1 takes $2 times 1 + 1 times 2 + 2 times 3 = 10$ cycles across =5= instructions ($"CPI" = 2.0$).
+- Seq 2 takes $4 times 1 + 1 times 2 + 1 times 3 = 9$ cycles across =6= instructions ($"CPI" = 1.5$).
 
-On the same clock, Seq 2 runs ~10 / 9 = 1.11x~ faster even though it executes *more* instructions.
+On the same clock, Seq 2 runs $10 / 9 = 1.11 "x"$ faster even though it executes *more* instructions.
 
 ** Worked example: speeding up loads (L5 p19)
 
-A workload consists of 50% ALU instructions (~CPI = 1~), 20% loads (~CPI = 5~), 10% stores (~CPI = 3~), and 20% branches (~CPI = 2~). A hardware change reduces load CPI from =5= to =2= while keeping =IC= and =f_clk= constant.
+A workload consists of 50% ALU instructions ($"CPI" = 1$), 20% loads ($"CPI" = 5$), 10% stores ($"CPI" = 3$), and 20% branches ($"CPI" = 2$). A hardware change reduces load CPI from =5= to =2= while keeping =IC= and =f_clk= constant.
 
-- Original CPI: ~0.50 * 1 + 0.20 * 5 + 0.10 * 3 + 0.20 * 2 = 0.5 + 1.0 + 0.3 + 0.4 = 2.2~.
-- New CPI: ~0.50 * 1 + 0.20 * 2 + 0.10 * 3 + 0.20 * 2 = 0.5 + 0.4 + 0.3 + 0.4 = 1.6~.
-- Overall speedup: ~2.2 / 1.6 = 1.375x~.
+- Original CPI: $0.50 times 1 + 0.20 times 5 + 0.10 times 3 + 0.20 times 2 = 0.5 + 1.0 + 0.3 + 0.4 = 2.2$.
+- New CPI: $0.50 times 1 + 0.20 times 2 + 0.10 times 3 + 0.20 times 2 = 0.5 + 0.4 + 0.3 + 0.4 = 1.6$.
+- Overall speedup: $2.2 / 1.6 = 1.375 "x"$.
 
 ** HW1 Q8: dynamic memory access counting
 
@@ -109,7 +269,7 @@ HW1 Q8 and finals frequently ask how many total memory accesses a MIPS loop perf
 - Every dynamic =lw= or =sw= executed performs *1 additional data-memory access*.
 - Multiply per-iteration counts by the exact loop trip count =N=, then add one-time setup and epilogue instructions outside the loop.
 
-Consider a loop summing an array of ~N = 100~ words, preceded by two setup instructions (=li $t0, 0= and =li $t1, 100=) and followed by one final store (=sw $t0, 0($s1)=):
+Consider a loop summing an array of $N = 100$ words, preceded by two setup instructions (=li $t0, 0= and =li $t1, 100=) and followed by one final store (=sw $t0, 0($s1)=):
 
 | Program Region | Dynamic Instructions | Inst Fetches | Data Accesses | Total Mem Accesses |
 |----------------+----------------------+--------------+---------------+--------------------|
@@ -125,16 +285,13 @@ Forgetting instruction fetches yields =101= instead of =604=, a classic HW1 Q8 e
 
 *MIPS* (Millions of Instructions Per Second) measures instruction retirement rate rather than useful work completed:
 
-#+NAME: mips-formula
-#+BEGIN_SRC text
-MIPS = IC / (ET * 10^6) = f_clk / (CPI * 10^6)
-#+END_SRC
+$$ "MIPS" = "IC" / ("ET" times 10^6) = f_"clk" / ("CPI" times 10^6) $$
 
 MIPS breaks down in three ways: it cannot compare across different ISAs, it varies across programs on the same CPU, and it can rise even while execution time gets worse on the exact same machine.
 
 ** Worked proof: higher MIPS yet slower (L5 p24)
 
-Take a =4 GHz= CPU with ~CPI_A = 1~, ~CPI_B = 2~, and ~CPI_C = 3~. Two compilers compile the same program:
+Take a =4 GHz= CPU with $"CPI"_A = 1$, $"CPI"_B = 2$, and $"CPI"_C = 3$. Two compilers compile the same program:
 
 | Compiler | Class A | Class B | Class C | Total IC | Total Cycles | ET at 4 GHz | MIPS |
 |----------+---------+---------+---------+----------+--------------+-------------+------|
@@ -147,60 +304,112 @@ Compiler 2 scores higher MIPS (=3200= vs =2800=) because it adds 5 billion 1-cyc
 
 Improving one subsystem leaves the remaining execution time untouched. Let =f= be the fraction of original *execution time* spent in the enhanced component, and let =s= be its local speedup factor. *Amdahl's Law* gives the improved runtime, overall speedup, and asymptotic ceiling:
 
-#+NAME: amdahl-formula
-#+BEGIN_SRC text
-T_improved = T_affected / s + T_unaffected
-Speedup    = 1 / ((1 - f) + f / s)
-Ceiling    = lim (s -> inf) Speedup = 1 / (1 - f)
+$$ T_"improved" = T_"affected" / s + T_"unaffected", quad "Speedup" = 1 / ((1 - f) + f / s), quad "Ceiling" = "lim_"(s -> oo) "Speedup" = 1 / (1 - f) $$
+
+The unaffected portion $1 - f$ creates an immovable floor. This drives the core architecture guideline: *make the common case fast*.
+
+#+CAPTION: Amdahl's Law scaling for f = 0.80 (80 s affected, 20 s immovable floor)
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#let bar(fixed_w, aff_w, aff_txt) = stack(
+  dir: ltr,
+  box(width: fixed_w, height: 20pt, fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"))[
+    #align(center + horizon)[#text(size: 8pt)[20 s]]
+  ],
+  if aff_w > 0pt {
+    box(
+      width: aff_w,
+      height: 20pt,
+      fill: rgb("#E6F4F1"),
+      stroke: (top: 0.8pt + rgb("#1A9988"), right: 0.8pt + rgb("#1A9988"), bottom: 0.8pt + rgb("#1A9988")),
+    )[
+      #align(center + horizon)[#text(size: 8pt)[#aff_txt]]
+    ]
+  },
+)
+#grid(
+  columns: (auto, 250pt, auto),
+  column-gutter: 10pt,
+  row-gutter: 10pt,
+  align: horizon,
+  align(right)[$s = 1$],
+  bar(50pt, 200pt, [80 s multiply]),
+  text(size: 8pt, fill: luma(60))[T = 100 s (1.00x)],
+  align(right)[$s = 4$],
+  bar(50pt, 50pt, [20 s]),
+  text(size: 8pt, fill: luma(60))[T = 40 s (2.50x)],
+  align(right)[$s = 16$],
+  bar(50pt, 12.5pt, [5]),
+  text(size: 8pt, fill: luma(60))[T = 25 s (4.00x)],
+  align(right)[$s -> oo$],
+  bar(50pt, 0pt, []),
+  text(size: 8pt, fill: luma(60))[T = 20 s (5.00x cap)],
+)
 #+END_SRC
 
-The unaffected portion =(1 - f)= creates an immovable floor. This drives the core architecture guideline: *make the common case fast*.
+#+CAPTION: Continuous Amdahl's Law speedup $S(s) = 1 / ((1 - f) + f / s)$ and asymptotic ceilings for $f in {0.50, 0.80, 0.90}$.
+#+BEGIN_SRC typst :results svg
+#import "@preview/lilaq:0.6.0" as lq
 
-#+NAME: amdahl-bar
-#+BEGIN_SRC diagram
-  AMDAHL'S LAW: T_new = T_unaffected + T_affected / s  (f = 0.80)
+#let c-teal = rgb("#1A9988")
+#let c-brown = rgb("#8A5A44")
+#let c-coral = rgb("#C2553F")
 
-  Baseline (s = 1, T = 100 s, Speedup = 1.00x):
-  [20s fixed ][================ 80s multiply ================]
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
 
-  s = 4 (T = 40 s, Speedup = 2.50x):
-  [20s fixed ][=== 20s ===]
+#let xs = lq.linspace(1, 20, num: 200)
+#let amdahl(f) = xs.map(s => 1.0 / ((1.0 - f) + f / s))
 
-  s = 16 (T = 25 s, Speedup = 4.00x):
-  [20s fixed ][5]
+#lq.diagram(
+  width: 11.2cm,
+  height: 5.6cm,
+  xlim: (1, 20),
+  ylim: (0, 11.2),
+  yaxis: (tick-distance: 2),
+  xlabel: [Enhancement speedup factor $s$],
+  ylabel: [Overall speedup $S(s)$],
+  legend: (position: top + center, fill: white, inset: 4pt),
 
-  s -> inf (T = 20 s, Ceiling = 1 / (1 - f) = 5.00x):
-  [20s fixed ]
-  |<- 1 - f ->|
+  lq.hlines(2, stroke: (paint: c-coral, thickness: 0.9pt, dash: "dashed")),
+  lq.hlines(5, stroke: (paint: c-brown, thickness: 0.9pt, dash: "dashed")),
+  lq.hlines(10, stroke: (paint: c-teal, thickness: 0.9pt, dash: "dashed")),
+
+  lq.plot(xs, amdahl(0.90), mark: none, stroke: 1.8pt + c-teal, label: [#h(1.5pt)$f = 0.90$ (ceiling $10 times$)]),
+  lq.plot(xs, amdahl(0.80), mark: none, stroke: 1.8pt + c-brown, label: [#h(1.5pt)$f = 0.80$ (ceiling $5 times$)]),
+  lq.plot(xs, amdahl(0.50), mark: none, stroke: 1.8pt + c-coral, label: [#h(1.5pt)$f = 0.50$ (ceiling $2 times$)]),
+
+  lq.place(19.7, 2.6, text(size: 8pt, fill: c-coral)[$2 times$ limit], align: right),
+  lq.place(19.7, 5.5, text(size: 8pt, fill: c-brown)[$5 times$ limit], align: right),
+  lq.place(19.7, 10.5, text(size: 8pt, fill: c-teal)[$10 times$ limit], align: right),
+)
 #+END_SRC
 
 ** Worked single-enhancement examples
 
-*Example 1 (L5 p20, multiply acceleration):* A program runs in =100 s=, with multiply taking =80 s= (~f = 0.80~) and all other work taking =20 s= (~1 - f = 0.20~).
+*Example 1 (L5 p20, multiply acceleration):* A program runs in =100 s=, with multiply taking =80 s= ($f = 0.80$) and all other work taking =20 s= ($1 - f = 0.20$).
 
-- To reach =4x= overall speedup (~T_improved = 25 s~), solve ~25 = 80 / s + 20~, giving ~80 / s = 5~ and ~s = 16~.
-- As =s -> inf=, runtime approaches =20 s=, capping overall speedup at ~1 / 0.20 = 5x~.
+- To reach =4x= overall speedup ($T_"improved" = 25 "s"$), solve $25 = 80 / s + 20$, giving $80 / s = 5$ and $s = 16$.
+- As =s -> inf=, runtime approaches =20 s=, capping overall speedup at $1 / 0.20 = 5 "x"$.
 
-*Example 2 (ExtraEx1, halving load/store time):* Memory instructions (=lw= and =sw=) consume =15%= of total execution time (~f = 0.15~). Halving their time (~s = 2~) gives:
+*Example 2 (ExtraEx1, halving load/store time):* Memory instructions (=lw= and =sw=) consume =15%= of total execution time ($f = 0.15$). Halving their time ($s = 2$) gives:
 
-- ~Speedup = 1 / ((1 - 0.15) + 0.15 / 2) = 1 / (0.85 + 0.075) = 1 / 0.925 = 1.081x~.
+- $"Speedup" = 1 / ((1 - 0.15) + 0.15 / 2) = 1 / (0.85 + 0.075) = 1 / 0.925 = 1.081 "x"$.
 
 ** Two-enhancement Amdahl and the instruction-mix trap
 
 When two disjoint components consume original time fractions =f1= and =f2= and are sped up independently by =s1= and =s2=, Amdahl's Law generalizes to:
 
-#+NAME: amdahl-two
-#+BEGIN_SRC text
-Speedup = 1 / ((1 - f1 - f2) + f1 / s1 + f2 / s2)
-#+END_SRC
+$$ "Speedup" = 1 / ((1 - f_1 - f_2) + f_1 / s_1 + f_2 / s_2) $$
 
-*Worked two-enhancement example:* Floating-point operations take ~f1 = 0.40~ of runtime (~s1 = 4~) and memory operations take ~f2 = 0.30~ of runtime (~s2 = 2~). The unaffected share is ~1 - 0.40 - 0.30 = 0.30~, so ~Speedup = 1 / (0.30 + 0.40 / 4 + 0.30 / 2) = 1 / (0.30 + 0.10 + 0.15) = 1 / 0.55 = 1.818x~.
+*Worked two-enhancement example:* Floating-point operations take $f_1 = 0.40$ of runtime ($s_1 = 4$) and memory operations take $f_2 = 0.30$ of runtime ($s_2 = 2$). The unaffected share is $1 - 0.40 - 0.30 = 0.30$, so $"Speedup" = 1 / (0.30 + 0.40 / 4 + 0.30 / 2) = 1 / (0.30 + 0.10 + 0.15) = 1 / 0.55 = 1.818 "x"$.
 
-*The instruction-mix-to-time-fraction trap:* Amdahl's =f= is always a fraction of *execution time*, never a fraction of *instruction count*. Revisit L5 p19 where loads are =20%= of instructions at ~CPI = 5~ inside an overall ~CPI_old = 2.2~, and loads speed up by ~s = 5 / 2 = 2.5x~:
+*The instruction-mix-to-time-fraction trap:* Amdahl's =f= is always a fraction of *execution time*, never a fraction of *instruction count*. Revisit L5 p19 where loads are =20%= of instructions at $"CPI" = 5$ inside an overall $"CPI"_"old" = 2.2$, and loads speed up by $s = 5 / 2 = 2.5 "x"$:
 
-- Wrong shortcut (using instruction share =0.20=): ~1 / (0.80 + 0.20 / 2.5) = 1.136x~ (incorrect).
-- Correct conversion to time fraction: ~f_time = (P_load * CPI_load) / CPI_old = (0.20 * 5) / 2.2 = 1.0 / 2.2 = 0.4545~ (=45.45%= of total runtime).
-- Plugging ~f_time = 1.0 / 2.2~ into Amdahl's Law: ~1 / ((1.2 / 2.2) + (1.0 / 2.2) / 2.5) = 1 / (1.6 / 2.2) = 2.2 / 1.6 = 1.375x~, matching the weighted-CPI answer identically.
+- Wrong shortcut (using instruction share =0.20=): $1 / (0.80 + 0.20 / 2.5) = 1.136 "x"$ (incorrect).
+- Correct conversion to time fraction: $"f_time" = (P_"load" times "CPI"_"load") / "CPI"_"old" = (0.20 times 5) / 2.2 = 1.0 / 2.2 = 0.4545$ (=45.45%= of total runtime).
+- Plugging $"f_time" = 1.0 / 2.2$ into Amdahl's Law: $1 / ((1.2 / 2.2) + (1.0 / 2.2) / 2.5) = 1 / (1.6 / 2.2) = 2.2 / 1.6 = 1.375 "x"$, matching the weighted-CPI answer identically.
 
 * Benchmarks, power wall, and silicon cost
 
@@ -215,7 +424,7 @@ Consider two machines running two programs: Machine A takes =1 s= on P1 and =20 
 | A | 1 s | 20 s | 10.5 s | 2.9 s |
 | B | 10 s | 4 s | 7.0 s | 9.4 s |
 
-Under equal weights (AM, arithmetic mean), B wins (=7.0 s < 10.5 s=). Under workload weights =0.9= on P1 and =0.1= on P2 (WAM, weighted arithmetic mean), A wins (=2.9 s < 9.4 s=). Match the mean to the physical quantity:
+Under equal weights (AM, arithmetic mean), B wins ($7.0 "s" < 10.5 "s"$). Under workload weights =0.9= on P1 and =0.1= on P2 (WAM, weighted arithmetic mean), A wins ($2.9 "s" < 9.4 "s"$). Match the mean to the physical quantity:
 
 - *Arithmetic mean (AM / WAM):* summarizes execution times over a known workload mix.
 - *Harmonic mean (HM):* summarizes *rates* (instructions/s or MB/s) across equal amounts of work.
@@ -223,27 +432,24 @@ Under equal weights (AM, arithmetic mean), B wins (=7.0 s < 10.5 s=). Under work
 
 ** Reference-invariance proof for Geometric Mean
 
-Normalizing execution times (=Time_X / Time_ref=, smaller is faster) on the exact L5 p28 pair (~A = 1 s, 20 s~; ~B = 10 s, 4 s~) proves why SPEC forbids arithmetic mean of ratios:
+Normalizing execution times ($"Time"_X / "Time"_"ref"$, smaller is faster) on the exact L5 p28 pair (~A = 1 s, 20 s~; ~B = 10 s, 4 s~) proves why SPEC forbids arithmetic mean of ratios:
 
 | Reference Machine | Normalized P1 (A vs B) | Normalized P2 (A vs B) | AM of Ratios (A vs B) | GM of Ratios (A vs B) |
 |-------------------+------------------------+------------------------+-----------------------+-----------------------|
 | Machine A | 1.00 vs 10.00 | 1.00 vs 0.20 | 1.00 vs 5.10 (A wins) | 1.000 vs 1.414 (A wins) |
 | Machine B | 0.10 vs 1.00 | 5.00 vs 1.00 | 2.55 vs 1.00 (B wins) | 0.707 vs 1.000 (A wins) |
 
-Switching the reference machine flips the *AM* winner from A (=1.00 < 5.10=) to B (=1.00 < 2.55=). Meanwhile, *GM* keeps A as the winner under both references, and the relative ratio =GM(B) / GM(A)= stays invariant: ~1.414 / 1.000 = 1.000 / 0.707 = 1.414~.
+Switching the reference machine flips the *AM* winner from A ($1.00 < 5.10$) to B ($1.00 < 2.55$). Meanwhile, *GM* keeps A as the winner under both references, and the relative ratio =GM(B) / GM(A)= stays invariant: $1.414 / 1.000 = 1.000 / 0.707 = 1.414$.
 
 ** The Power Wall and IC die cost
 
 CMOS dynamic switching power follows:
 
-#+NAME: power-wall
-#+BEGIN_SRC text
-P_dynamic = C * V^2 * f
-#+END_SRC
+$$ P_"dynamic" = C dot V^2 dot f $$
 
-Here =C= is capacitive load, =V= is supply voltage, and =f= is clock frequency. In L5 p31, scaling =C= by =1.2x=, =V= by =0.9x=, and =f= by =1.2x= yields ~P_new / P_old = 1.2 * 0.9^2 * 1.2 = 1.1664~ (a 16.64% power increase). Once voltage hit physical leakage limits, frequency scaling stalled and architects moved to multicore parallelism.
+Here =C= is capacitive load, =V= is supply voltage, and =f= is clock frequency. In L5 p31, scaling =C= by =1.2x=, =V= by =0.9x=, and =f= by =1.2x= yields $P_"new" / P_"old" = 1.2 times 0.9^2 times 1.2 = 1.1664$ (a 16.64% power increase). Once voltage hit physical leakage limits, frequency scaling stalled and architects moved to multicore parallelism.
 
-Die manufacturing cost equals =Cost_wafer / (Dies_per_wafer * Yield)=. Because =Dies_per_wafer= drops with die area and ~Yield = 1 / (1 + Defects_per_area * Die_area / 2)^2~ falls with the square of die area, oversized dies incur steep, nonlinear unit-cost penalties.
+Die manufacturing cost equals =Cost_wafer / (Dies_per_wafer * Yield)=. Because =Dies_per_wafer= drops with die area and $"Yield" = 1 / (1 + "Defects_per_area" times "Die_area" / 2)^2$ falls with the square of die area, oversized dies incur steep, nonlinear unit-cost penalties.
 
 * Live verification: C calculator and MIPS instruction count
 
@@ -349,35 +555,35 @@ loop:
 Set a breakpoint on =sll $t0, $s0, 3= and a second breakpoint on =li $v0, 1= after the loop, then inspect the *Steps* counter:
 
 - Method 1 retires =1= dynamic instruction to compute =104=.
-- Method 2 retires =2= setup instructions plus ~8 * 3 = 24~ loop instructions, totaling =26= dynamic instructions despite occupying only 5 static lines in the Program Listing.
+- Method 2 retires =2= setup instructions plus $8 times 3 = 24$ loop instructions, totaling =26= dynamic instructions despite occupying only 5 static lines in the Program Listing.
 
 * Drill
 
 - A CPU cuts execution time from =25 s= to =15 s=. Find both the percentage time reduction and the speedup factor =n=.
-- In ExtraEx1, change =f= from =0.15= to =0.60= with ~s = 2~. Compute the new speedup and the asymptotic ceiling =1 / (1 - f)=.
-- A =3 GHz= CPU executes ~IC = 10^9~ instructions with 40% ALU (~CPI = 1~), 30% loads (~CPI = 4~), 10% stores (~CPI = 3~), and 20% branches (~CPI = 2~). Compute average CPI, total cycles, and CPU execution time.
+- In ExtraEx1, change =f= from =0.15= to =0.60= with $s = 2$. Compute the new speedup and the asymptotic ceiling $1 / (1 - f)$.
+- A =3 GHz= CPU executes $"IC" = 10^9$ instructions with 40% ALU ($"CPI" = 1$), 30% loads ($"CPI" = 4$), 10% stores ($"CPI" = 3$), and 20% branches ($"CPI" = 2$). Compute average CPI, total cycles, and CPU execution time.
 - In L5 p20 (=80 s= multiply out of =100 s=), explain why a =6x= overall speedup is impossible by accelerating multiply alone.
 - A process shrink scales =V= by =0.8x=, =C= by =1.15x=, and =f= by =1.25x=. Compute the new-to-old dynamic power ratio.
 - A MIPS loop of 4 instructions (containing one =lw= and one =sw=) runs for =50= iterations after 3 non-memory setup instructions. Find instruction fetches, data accesses, and total dynamic memory accesses.
 
 #+BEGIN_SOLUTION
-- Time reduction is ~(25 - 15) / 25 = 40%~; speedup is ~25 / 15 = 1.67x~.
-- Speedup is ~1 / ((1 - 0.60) + 0.60 / 2) = 1 / 0.70 = 1.429x~; ceiling is ~1 / 0.40 = 2.50x~.
-- ~CPI = 0.40 * 1 + 0.30 * 4 + 0.10 * 3 + 0.20 * 2 = 2.3~; ~Cycles = 2.3 * 10^9~; ~CPU Time = (2.3 * 10^9) / (3 * 10^9) = 0.767 s~.
-- The unaffected =20 s= (~1 - f = 0.20~) sets a hard ceiling of ~1 / 0.20 = 5x~, so no finite or infinite multiply speedup can reach =6x=.
-- ~P_new / P_old = 1.15 * 0.8^2 * 1.25 = 1.15 * 0.64 * 1.25 = 0.9200~ (an 8% power drop).
-- Instruction fetches: ~3 + 50 * 4 = 203~; data accesses: ~0 + 50 * 2 = 100~; total dynamic memory accesses: ~203 + 100 = 303~.
+- Time reduction is $(25 - 15) / 25 = 40%$; speedup is $25 / 15 = 1.67 "x"$.
+- Speedup is $1 / ((1 - 0.60) + 0.60 / 2) = 1 / 0.70 = 1.429 "x"$; ceiling is ~1 / 0.40 = 2.50x~.
+- $"CPI" = 0.40 times 1 + 0.30 times 4 + 0.10 times 3 + 0.20 times 2 = 2.3$; $"Cycles" = 2.3 times 10^9$; $"CPU" "Time" = (2.3 times 10^9) / (3 times 10^9) = 0.767 "s"$.
+- The unaffected =20 s= ($1 - f = 0.20$) sets a hard ceiling of $1 / 0.20 = 5 "x"$, so no finite or infinite multiply speedup can reach =6x=.
+- $P_"new" / P_"old" = 1.15 times 0.8^2 times 1.25 = 1.15 times 0.64 times 1.25 = 0.9200$ (an 8% power drop).
+- Instruction fetches: $3 + 50 times 4 = 203$; data accesses: $0 + 50 times 2 = 100$; total dynamic memory accesses: $203 + 100 = 303$.
 #+END_SOLUTION
 
 * Common traps
 
-- *Confusing "1.5x faster" with "50% less time":* =1.5x= faster means ~Time_old / Time_new = 1.5~, a 33.3% time reduction.
-- *Plugging instruction fraction into Amdahl's Law:* =f= must be the fraction of original *execution time* (=(P_i * CPI_i) / CPI_old=), never the raw instruction percentage.
+- *Confusing "1.5x faster" with "50% less time":* =1.5x= faster means $"Time"_"old" / "Time"_"new" = 1.5$, a 33.3% time reduction.
+- *Plugging instruction fraction into Amdahl's Law:* =f= must be the fraction of original *execution time* ($(P_i times "CPI"_i) / "CPI"_"old"$), never the raw instruction percentage.
 - *Dropping instruction fetches in HW1 Q8:* every dynamic instruction fetches 1 word from instruction memory in addition to any data access from =lw= or =sw=.
 - *Using static code size instead of dynamic IC:* loop instructions count once per executed iteration.
 - *Trusting MIPS rating or raw IC alone:* Compiler 2 (L5 p24) posts higher MIPS yet runs slower; Seq 2 (L5 p18) executes more instructions yet finishes sooner.
 - *Averaging normalized ratios with AM:* arithmetic mean of normalized ratios flips the winner when the reference machine changes; use geometric mean.
-- *Forgetting =V^2= in dynamic power:* voltage enters squared in ~P = C * V^2 * f~.
+- *Forgetting $V^2$ in dynamic power:* voltage enters squared in $P = C times V^2 times f$.
 
 * Sources
 

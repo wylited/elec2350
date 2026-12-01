@@ -3,6 +3,128 @@
 
 In a single-cycle MIPS processor, every instruction fetches, decodes, executes, accesses memory, and writes back within one clock cycle. Because every hardware block activates at most once per cycle, the entire machine reduces to four artifacts: the datapath wiring, the two-level control tables, the critical-path latency sum, and the stuck-at fault behavior.
 
+* What actually matters
+
+- Every instruction finishes in one clock cycle ($"CPI" = 1$), so the clock period must fit the slowest instruction class (=lw= at $1015 "ps"$ in DrMIPS), leaving shorter instructions idle and motivating the stage-splitting trade-offs in [[performance-and-amdahl]] and [[multicycle-and-pipelining]].
+- Main Control decodes the 6-bit =opcode= from [[machine-code-and-addressing]] into combinational mux and write-enable lines (=RegDst=, =ALUSrc=, =MemtoReg=, =RegWrite=, =MemRead=, =MemWrite=, =Branch=, =Jump=, =ALUOp=), while ALU Control combines =ALUOp= with =funct= using the logic blocks from [[digital-logic-for-datapaths]].
+- Stuck-at-0 and stuck-at-1 control faults are diagnosed in three checks: whether an instruction's truth-table bit differs from the stuck value, whether that entry is non-=X=, and whether the wrong bit corrupts architectural state (=Reg=, =Mem=, or =PC=).
+
+#+CAPTION: DrMIPS single-cycle critical path breakdown: lw (1015 ps) dictates T_clk for every instruction class.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-tint = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray = luma(120)
+
+#let scale = 0.3783pt  // 1015 ps -> 384 pt
+
+#let seg(label, ps, fill-c, txt-c, framed: true) = box(
+  width: ps * scale,
+  height: 20pt,
+  fill: fill-c,
+  stroke: if framed { 0.6pt + txt-c } else { none },
+  radius: 0pt,
+  align(center + horizon)[
+    #let t = text(size: 8pt, weight: "bold", fill: txt-c)[#label #ps]
+    #if ps >= 90 { t } else if ps >= 60 { text(size: 8pt, weight: "bold", fill: txt-c)[+#ps] } else { none }
+  ],
+)
+
+#let bar-row(name, total, is-crit, parts) = {
+  let slack = 1015 - total
+  (
+    align(right + horizon)[
+      #text(weight: "bold", size: 8.5pt, fill: if is-crit { coral } else { black })[#name]
+    ],
+    stack(
+      dir: ltr,
+      spacing: 0pt,
+      ..parts,
+      if slack > 0 {
+        box(
+          width: slack * scale,
+          height: 20pt,
+          fill: luma(247),
+          radius: 0pt,
+          stroke: (right: (paint: coral, thickness: 1pt, dash: "dashed"), top: 0.4pt + luma(205), bottom: 0.4pt + luma(205)),
+          align(center + horizon)[
+            #text(size: 8pt, fill: luma(105))[idle #slack ps]
+          ],
+        )
+      } else { none },
+    ),
+    align(left + horizon)[
+      #text(weight: "bold", size: 8.5pt, fill: if is-crit { coral } else { luma(55) })[#total ps]
+    ],
+  )
+}
+
+#text(weight: "bold", size: 9.5pt, fill: teal)[DrMIPS Single-Cycle Critical Path Breakdown (ps)]
+#v(3pt)
+#text(size: 8pt, fill: luma(100))[Clock period $T_"clk" >= 1015 "ps"$ is fixed by lw for every instruction]
+#v(9pt)
+
+#grid(
+  columns: (34pt, 384pt, auto),
+  column-gutter: 8pt,
+  row-gutter: 7pt,
+  ..bar-row("lw", 1015, true, (
+    seg("IMem", 300, teal-bg, teal),
+    seg("Reg", 100, cream, brown),
+    seg("ALU", 100, teal-tint, teal),
+    seg("DMem", 400, coral-bg, coral),
+    seg("WB", 100, cream, brown),
+    seg("Mux", 15, luma(228), luma(115), framed: false),
+  )),
+  ..bar-row("sw", 900, false, (
+    seg("IMem", 300, teal-bg, teal),
+    seg("Reg", 100, cream, brown),
+    seg("ALU", 100, teal-tint, teal),
+    seg("DMem", 400, coral-bg, coral),
+  )),
+  ..bar-row("R-type", 630, false, (
+    seg("IMem", 300, teal-bg, teal),
+    seg("Reg", 100, cream, brown),
+    seg("ALU", 100, teal-tint, teal),
+    seg("WB", 100, cream, brown),
+    seg("Mux", 30, luma(228), luma(115), framed: false),
+  )),
+  ..bar-row("beq", 545, false, (
+    seg("IMem", 300, teal-bg, teal),
+    seg("Reg", 100, cream, brown),
+    seg("ALU", 100, teal-tint, teal),
+    seg("Ctrl", 45, luma(228), luma(115), framed: false),
+  )),
+  ..bar-row("j", 365, false, (
+    seg("IMem", 300, teal-bg, teal),
+    seg("Ctrl", 65, luma(228), luma(115), framed: false),
+  )),
+)
+
+#v(8pt)
+#grid(
+  columns: (34pt, 384pt, auto),
+  column-gutter: 8pt,
+  [],
+  align(right)[
+    #box(fill: coral-bg, stroke: 0.7pt + coral, radius: 3pt, inset: (x: 6pt, y: 5.5pt))[
+      #text(size: 8pt, weight: "bold", fill: coral)[Critical path = lw (1015 ps) → sets $T_"clk"$ for all instructions]
+    ]
+  ],
+  [],
+)
+
+#v(6pt)
+#text(size: 8pt, fill: luma(110))[Gray slivers are mux, ALU-control, and branch/jump control overhead: +15 ps (lw), +30 ps (R-type), +45 ps (beq), +65 ps (j).]
+#+END_SRC
+
 * The 9-instruction subset and the golden rule
 
 ELEC2350 builds the baseline single-cycle processor around a nine-instruction core subset of MIPS32:
@@ -13,7 +135,7 @@ ELEC2350 builds the baseline single-cycle processor around a nine-instruction co
 
 Every structural decision in the datapath obeys one constraint:
 
-*Golden rule*: every instruction completes in one clock cycle (~CPI = 1~), and *no functional unit may be used twice in the same cycle*.
+*Golden rule*: every instruction completes in one clock cycle ($"CPI" = 1$), and *no functional unit may be used twice in the same cycle*.
 
 Because a combinational block holds only one set of inputs and outputs per clock period, any resource needed twice in one cycle must be duplicated:
 
@@ -51,43 +173,178 @@ Five 2-to-1 multiplexers route values between these units:
 
 Main Control decodes only the 6-bit opcode (=Instr[31:26]=) into the control lines and 2-bit =ALUOp=. ALU Control combines =ALUOp[1:0]= with the 6-bit =funct= field (=Instr[5:0]=) to drive the 4-bit =ALU Operation= code.
 
-#+NAME: single-cycle-datapath
-#+BEGIN_SRC diagram
-  +--------------------------------------------------------------------+
-  |                     Jump Target: (PC+4)[31:28] : (Instr[25:0]<<2)  |
-  v                                                                    |
-+-------+   +-----+    +------+   +-------+                            |
-|  PC   |-->| +4  |--->|Branch|-->| Jump  |---> next PC (to PC input)  |
-+---+---+   +--+--+    | Mux  |   |  Mux  |<--- Jump                   |
-    |          |       +--+---+   +-------+                            |
-    |          v          ^   ^                                        |
-    |       +------+      |   +--- PCSrc = Branch AND Zero             |
-    |       |BrAdd |------+                                            |
-    |       +--+---+                                                   |
-    v          ^ (<<2)                                                 |
-+-------+  +-------+                                                   |
-| IMem  |  |SignExt|<-- Instr[15:0]                                    |
-+---+---+  +---+---+                                                   |
-    |          |                                                       |
-    |  Instr[31:26] ---> +--------------+ ---> RegDst, ALUSrc,         |
-    |                    | Main Control |      MemtoReg, RegWrite,     |
-    |                    +------+-------+      MemRead, MemWrite,      |
-    |                           | ALUOp[1:0]   Branch, Jump            |
-    |                           v                                      |
-    |  Instr[5:0] -----> +--------------+                              |
-    |   (funct)          | ALU Control  |---> ALUCtrl[3:0]             |
-    |                    +--------------+          |                   |
-    v                                              v                   |
-+-----------+    RD1 -------------------------> +-----+                |
-|  RegFile  |    RD2 ---> +--------+ ---------> | ALU |---> Zero       |
-| rs, rt    |      |      |ALUSrc  |<-- SignExt +--+--+                |
-| rd(RegDst)|      |      +--------+               | Result / Addr     |
-+-----+-----+      |                               v                   |
-      ^            |        WriteData          +------+    +--------+  |
-      |            +-------------------------->| DMem |--->|MemtoReg|  |
-      |                                        +------+    |  Mux   |  |
-      |                              ALU Result ---------->+---+----+  |
-      +---------------- Write Data (when RegWrite=1) ----------+       |
+#+CAPTION: High-level MIPS single-cycle datapath and two-level control (=Main Control= + =ALU Control=) with =PC+4= / =Branch/Jump= update and =MemtoReg= writeback loop.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(30))
+#import "@preview/cetz:0.5.2": canvas, draw
+
+#let teal = rgb("#1A9988")
+#let teal-fill = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-fill = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-fill = rgb("#FDF3F0")
+#let mono = "DejaVu Sans Mono"
+#let ink = luma(45)
+#let lbl(b) = text(b, size: 8pt, fill: ink)
+#let mlbl(b) = text(b, size: 8pt, fill: ink, font: mono)
+
+#context {
+  let pad = 5pt
+  let tw(b) = measure(b).width
+  let nw(b, min: 0pt) = calc.max(min, tw(b) + 2 * pad)
+
+  let tPC = [*PC*]
+  let tIMem = [*IMem*]
+  let tRF = [*RegFile*]
+  let tAS = align(center)[*ALUSrc* \ *Mux*]
+  let tALU = align(center)[*Main* \ *ALU*]
+  let tDM = [*DMem*]
+  let tM2R = align(center)[*MemtoReg* \ *Mux*]
+  let tPC4 = [*PC + 4*]
+  let tPCM = align(center)[*Branch / Jump* \ *Mux*]
+  let tCTL = align(center)[*Main Control* \ #text("(Opcode [31:26])", size: 8pt, fill: brown, font: mono)]
+  let tSE = align(center)[*Sign-Ext* \ #text("(16→32b)", size: 8pt, fill: teal)]
+  let tAC = align(center)[*ALU Control* \ #text("(ALUOp, funct)", size: 8pt, fill: coral)]
+
+  let hb = 38pt
+  let dy = 90pt
+  let topY = 226pt
+  let botY = 26pt
+  let tRW = 176pt
+  let tASc = 160pt
+  let tMW = 144pt
+  let tOp = 192pt
+  let tRD1 = 118pt
+  let tRes = 54pt
+  let tWB = -10pt
+  let tNP = 256pt
+
+  let w = (nw(tPC, min: 28pt), nw(tIMem), nw(tRF), nw(tAS), nw(tALU), nw(tDM), nw(tM2R))
+  let g = (22pt, tw(mlbl("rs, rt, rd")) + 9pt, calc.max(28pt, tw(mlbl("RD2")) + 12pt), 24pt, calc.max(28pt, tw(lbl("Addr")) + 10pt), 24pt)
+  let xs = ()
+  let acc = 0pt
+  for i in range(7) {
+    xs.push(acc)
+    acc += w.at(i)
+    if i < 6 { acc += g.at(i) }
+  }
+  let L(i) = xs.at(i)
+  let R(i) = xs.at(i) + w.at(i)
+  let cx(i) = xs.at(i) + w.at(i) / 2
+
+  let pcJ = (R(0) + L(1)) / 2
+  let imJ = (R(1) + L(2)) / 2
+  let aluJ = R(4) + 8pt
+
+  let pc4W = nw(tPC4, min: 44pt)
+  let pc4X = pcJ + 6pt
+  let pcmW = nw(tPCM, min: 58pt)
+  let pcmX = cx(3) + 6pt
+  let ctlW = nw(tCTL, min: 92pt)
+  let ctlX = cx(6)
+  let ctlL = ctlX - ctlW / 2
+
+  let seW = nw(tSE)
+  let seX = cx(3) - 40pt
+  let acW = nw(tAC)
+  let acX = cx(4)
+  let seR = seX + seW / 2
+  let acL = acX - acW / 2
+
+  let line(pts, col: teal, th: 1pt, dash: none, head: true) = draw.line(
+    ..pts,
+    stroke: (paint: col, thickness: th, dash: dash),
+    mark: if head { (end: (symbol: ">", scale: 0.9), fill: col) } else { none },
+  )
+  let kb(cxi, cyi, wi, body, fill, stroke, th: 1pt) = {
+    draw.rect((cxi - wi / 2, cyi - hb / 2), (cxi + wi / 2, cyi + hb / 2), radius: 2.5pt, fill: fill, stroke: (paint: stroke, thickness: th))
+    draw.content((cxi, cyi), body)
+  }
+  let above(x, y, body) = draw.content((x, y + 4pt), body, anchor: "south")
+
+  canvas({
+    // boxes
+    kb(cx(0), dy, w.at(0), tPC, brown-fill, brown, th: 1.2pt)
+    kb(cx(1), dy, w.at(1), tIMem, brown-fill, brown, th: 1.1pt)
+    kb(cx(2), dy, w.at(2), tRF, brown-fill, brown, th: 1.1pt)
+    kb(cx(3), dy, w.at(3), tAS, coral-fill, coral, th: 1.1pt)
+    kb(cx(4), dy, w.at(4), tALU, teal-fill, teal, th: 1.2pt)
+    kb(cx(5), dy, w.at(5), tDM, brown-fill, brown, th: 1.1pt)
+    kb(cx(6), dy, w.at(6), tM2R, coral-fill, coral, th: 1.1pt)
+    kb(pc4X, topY, pc4W, tPC4, teal-soft, teal)
+    kb(pcmX, topY, pcmW, tPCM, coral-fill, coral, th: 1.1pt)
+    kb(ctlX, topY, ctlW, tCTL, brown-fill, brown, th: 1.2pt)
+    kb(seX, botY, seW, tSE, teal-soft, teal)
+    kb(acX, botY, acW, tAC, coral-fill, coral, th: 1.1pt)
+
+    // datapath row
+    line(((R(0), dy), (L(1), dy)))
+    line(((R(1), dy), (L(2), dy)))
+    line(((R(2), dy), (L(3), dy)))
+    line(((R(3), dy), (L(4), dy)))
+    line(((R(4), dy), (L(5), dy)))
+    line(((R(5), dy), (L(6), dy)))
+    above((R(1) + L(2)) / 2, dy, mlbl("rs, rt, rd"))
+    above((R(2) + L(3)) / 2, dy, mlbl("RD2"))
+    above((R(4) + L(5)) / 2, dy, lbl("Addr"))
+
+    // junctions
+    draw.circle((pcJ, dy), radius: 1.7pt, fill: teal, stroke: none)
+    draw.circle((imJ, dy), radius: 1.7pt, fill: teal, stroke: none)
+    draw.circle((aluJ, dy), radius: 1.7pt, fill: teal, stroke: none)
+
+    // RD1 over the top of the ALUSrc mux
+    line(((cx(2) + 10pt, dy + hb / 2), (cx(2) + 10pt, tRD1), (cx(4) - 6pt, tRD1), (cx(4) - 6pt, dy + hb / 2)))
+    above((cx(2) + 10pt + cx(4) - 6pt) / 2, tRD1, mlbl("RD1"))
+
+    // ALU result branch under DMem
+    line(((aluJ, dy), (aluJ, tRes), (cx(6) - 10pt, tRes), (cx(6) - 10pt, dy - hb / 2)))
+    above((aluJ + cx(6) - 10pt) / 2, tRes, lbl("ALU Result"))
+
+    // writeback loop
+    line(((R(6), dy), (R(6) + 6pt, dy), (R(6) + 6pt, tWB), (cx(2) - 8pt, tWB), (cx(2) - 8pt, dy - hb / 2)), th: 1.1pt)
+    above((R(6) + 6pt + cx(2) - 8pt) / 2, tWB, lbl("Writeback (") + text("WriteData", font: mono, size: 8pt) + lbl(")"))
+
+    // sign extend + alu control
+    line(((cx(3) - 6pt, botY + hb / 2), (cx(3) - 6pt, dy - hb / 2)))
+    line(((cx(4), botY + hb / 2), (cx(4), dy - hb / 2)))
+    draw.content((cx(4) - 5pt, (botY + hb / 2 + dy - hb / 2) / 2), mlbl("ALUCTrl"), anchor: "east")
+    line(((seR, botY), (acL, botY)))
+    above((seR + acL) / 2, botY, mlbl("funct"))
+    line(((imJ, dy - hb / 2), (imJ, botY), (seX - seW / 2, botY)))
+    draw.content((imJ - 4pt, botY + 8pt), mlbl("imm[15:0]"), anchor: "east")
+
+    // pc + 4 adder
+    line(((pcJ, dy), (pcJ, topY - hb / 2)))
+    line(((pc4X + pc4W / 2, topY), (pcmX - pcmW / 2, topY)))
+    above((pc4X + pc4W / 2 + pcmX - pcmW / 2) / 2, topY, lbl("PC+4"))
+
+    // next pc
+    line(((pcmX, topY + hb / 2), (pcmX, tNP), (cx(0), tNP), (cx(0), dy + hb / 2)), col: brown, th: 1.1pt)
+    above((pcmX + cx(0)) / 2, tNP, lbl("Next PC"))
+
+    // opcode to control
+    line(((imJ, dy + hb / 2), (imJ, tOp), (ctlX - 40pt, tOp), (ctlX - 40pt, topY - hb / 2)), col: brown, th: 0.9pt)
+    above((imJ + ctlX - 40pt) / 2 + 30pt, tOp, mlbl("Opcode"))
+
+    // PCSrc / Jump
+    line(((ctlL, topY), (pcmX + pcmW / 2, topY)), col: coral, th: 1pt)
+    above((ctlL + pcmX + pcmW / 2) / 2, topY, mlbl("PCSrc / Jump"))
+
+    // control drops
+    line(((ctlX, topY - hb / 2), (ctlX, dy + hb / 2)), col: coral, th: 0.9pt, dash: "dashed")
+    draw.content((ctlX + 5pt, dy + hb / 2 + 28pt), mlbl("MemtoReg"), anchor: "west")
+    line(((ctlX - 10pt, topY - hb / 2), (ctlX - 10pt, tMW), (cx(5), tMW), (cx(5), dy + hb / 2)), col: coral, th: 0.9pt, dash: "dashed")
+    above((ctlX - 10pt + cx(5)) / 2, tMW, mlbl("MemRd/Wr"))
+    line(((ctlX - 20pt, topY - hb / 2), (ctlX - 20pt, tASc), (cx(3) + 8pt, tASc), (cx(3) + 8pt, dy + hb / 2)), col: coral, th: 0.9pt, dash: "dashed")
+    above((ctlX - 20pt + cx(3) + 8pt) / 2, tASc, mlbl("ALUSrc"))
+    line(((ctlX - 30pt, topY - hb / 2), (ctlX - 30pt, tRW), (cx(2), tRW), (cx(2), dy + hb / 2)), col: coral, th: 0.9pt, dash: "dashed")
+    above((ctlX - 30pt + cx(2)) / 2, tRW, mlbl("RegWrite"))
+  })
+}
 #+END_SRC
 
 * Instruction-by-instruction datapath trace
@@ -106,7 +363,7 @@ Assume ~$s1 = 100~ and ~$s2 = 200~.
 
 Assume ~$s1 = 100~ and ~Mem[1100] = 50~.
 
-- *Address calculation*: ~ALUSrc = 1~ feeds =SignExt(1000)= into ALU input B alongside ~RD1 = 100~. ~ALUOp = 00~ produces ~ALUCtrl = 0010~ (add), outputting effective address =1100=.
+- *Address calculation*: ~ALUSrc = 1~ feeds =SignExt(1000)= into ALU input B alongside ~RD1 = 100~. ~ALUOp = 00~ produces $"ALUCtrl" = 0010$ (add), outputting effective address =1100=.
 - *Memory and write-back*: ~MemRead = 1~ reads ~Mem[1100] = 50~. ~MemtoReg = 1~ routes =50= to Register File; ~RegDst = 0~ selects ~rt = $t0~. Rising edge latches ~$t0 = 50~.
 
 ** Store word: =sw $t0, 1000($s1)=
@@ -120,14 +377,77 @@ Assume ~$t0 = 200~ and ~$s1 = 100~.
 
 Assume ~PC = 1000~, signed word offset =2=, and ~$t0 = $t1 = 200~.
 
-- *Target calculation*: =PC+4= adder computes =1004=. Shift-Left-2 turns offset =2= into byte offset =8=. Branch Adder computes ~1004 + 8 = 1012~.
-- *Comparison and PC update*: ~ALUSrc = 0~, ~Branch = 1~, ~ALUOp = 01~ -> =0110= (sub). ALU computes ~200 - 200 = 0~, setting ~Zero = 1~. ~PCSrc = Branch AND Zero = 1 AND 1 = 1~, so next ~PC = 1012~.
+- *Target calculation*: =PC+4= adder computes =1004=. Shift-Left-2 turns offset =2= into byte offset =8=. Branch Adder computes $1004 + 8 = 1012$.
+- *Comparison and PC update*: ~ALUSrc = 0~, ~Branch = 1~, ~ALUOp = 01~ -> =0110= (sub). ALU computes $200 - 200 = 0$, setting ~Zero = 1~. ~PCSrc = Branch AND Zero = 1 AND 1 = 1~, so next ~PC = 1012~.
 
 ** Unconditional jump: =j target=
 
 - *Control and target*: Main Control asserts ~Jump = 1~ and zeroes =RegWrite=, =MemRead=, =MemWrite=, and =Branch= (all other signals are =X=). Jump mux selects =(PC + 4)[31:28] : (Instr[25:0] << 2)= regardless of =PCSrc=.
 
 * The 9-signal main control and ALU control tables
+
+#+CAPTION: Three-question stuck-at-0/1 control fault triage flowchart for HW2 Q1.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-tint = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray = luma(140)
+
+#diagram(
+  spacing: (34pt, 16pt),
+  edge-stroke: 0.9pt + gray,
+  node-stroke: 0.9pt + brown,
+  label-size: 8pt,
+
+  node((0, 0), width: 218pt, fill: teal-tint, stroke: 1pt + teal, corner-radius: 4pt, inset: 7pt, name: <start>)[
+    #text(weight: "bold", size: 9pt, fill: teal)[HW2 Q1 Fault Triage] \
+    #text(size: 8pt, fill: luma(60))[Pick instruction class & stuck-at-0 / stuck-at-1 signal]
+  ],
+
+  node((0, 1), width: 218pt, fill: cream, corner-radius: 4pt, inset: 7pt, name: <q1>)[
+    #text(weight: "bold")[1\. Does row differ from stuck value?] \
+    #text(size: 8pt, fill: luma(70))[Compare truth-table bit vs. forced 0 or 1]
+  ],
+
+  node((0, 2), width: 218pt, fill: cream, corner-radius: 4pt, inset: 7pt, name: <q2>)[
+    #text(weight: "bold")[2\. Is the signal non-X?] \
+    #text(size: 8pt, fill: luma(70))[Don't-care (X) signals cannot break execution]
+  ],
+
+  node((0, 3), width: 218pt, fill: cream, corner-radius: 4pt, inset: 7pt, name: <q3>)[
+    #text(weight: "bold")[3\. Corrupts Reg, Mem, or PC?] \
+    #text(size: 8pt, fill: luma(70))[Check write-enables, wrong mux data, or bad branch/jump]
+  ],
+
+  node((1, 2), width: 152pt, fill: teal-bg, stroke: 1pt + teal, corner-radius: 4pt, inset: 8pt, name: <ok>)[
+    #text(weight: "bold", size: 9pt, fill: teal)[Unaffected] \
+    #text(size: 8pt, fill: luma(50))[Instruction still writes the exact same Reg, Mem, and PC]
+  ],
+
+  node((0, 4), width: 218pt, fill: coral-bg, stroke: 1pt + coral, corner-radius: 4pt, inset: 8pt, name: <broken>)[
+    #text(weight: "bold", size: 9pt, fill: coral)[Broken Instruction] \
+    #text(size: 8pt, fill: coral)[Architectural state or control flow is corrupted]
+  ],
+
+  edge(<start>, <q1>, "-|>"),
+  edge(<q1>, <q2>, "-|>", label: text(size: 8pt, weight: "bold", fill: brown)[Yes], label-side: right, label-sep: 4pt),
+  edge(<q2>, <q3>, "-|>", label: text(size: 8pt, weight: "bold", fill: brown)[Yes], label-side: right, label-sep: 4pt),
+  edge(<q3>, <broken>, "-|>", stroke: 1pt + coral, label: text(size: 8pt, weight: "bold", fill: coral)[Yes], label-side: right, label-sep: 4pt),
+
+  edge(<q1>, (1, 1), <ok>, "-|>", stroke: 0.9pt + teal, label: text(size: 8pt, weight: "bold", fill: teal)[No], label-pos: 0.28, label-side: left, label-sep: 4pt),
+  edge(<q2>, <ok>, "-|>", stroke: 0.9pt + teal, label: text(size: 8pt, weight: "bold", fill: teal)[No (X)], label-side: left, label-sep: 4pt),
+  edge(<q3>, (1, 3), <ok>, "-|>", stroke: 0.9pt + teal, label: text(size: 8pt, weight: "bold", fill: teal)[No], label-pos: 0.28, label-side: left, label-sep: 4pt),
+)
+#+END_SRC
 
 Memorize both tables verbatim. Main Control depends only on =Instr[31:26]=.
 
@@ -175,7 +495,7 @@ The single-cycle clock period =T_clk= must accommodate the longest combinational
 
 ** DrMIPS exact component latency breakdown
 
-Using the DrMIPS component delays from Lab 3 (~IMem = 300~, ~RegBank = 100~, ~ALU = 100~, ~DMem = 400~, ~Add = 50~, ~Control = 50~, ~ALUControl = 50~, ~Mux = 15~), compute the exact critical path of each instruction class:
+Using the DrMIPS component delays from Lab 3 (~IMem = 300~, ~RegBank = 100~, $"ALU" = 100$, ~DMem = 400~, ~Add = 50~, ~Control = 50~, $"ALUControl" = 50$, ~Mux = 15~), compute the exact critical path of each instruction class:
 
 | Instruction | Critical path components (in series)                                  | Total delay |
 |-------------+-----------------------------------------------------------------------+-------------|
@@ -185,19 +505,19 @@ Using the DrMIPS component delays from Lab 3 (~IMem = 300~, ~RegBank = 100~, ~AL
 | =beq=       | =IMem(300) + RegBank(100) + Mux(15) + ALU(100) + Mux(15) + Mux(15)=   | =545=       |
 | =j=         | =IMem(300) + Control(50) + Mux(15)=                                   | =365=       |
 
-Notice why =ALUSrc Mux= (=15=) adds to R-type and =beq= (where =RD2= leaves =RegBank= at =400= and passes through =ALUSrc Mux= to reach =415=), whereas on =lw= and =sw= the immediate passes through =ALUSrc Mux= after =Control= (~300 + 50 + 15 = 365~), arriving before =RegBank= read finishes at =400=. Similarly, ~Control(50) + ALUControl(50) = 100~ finishes in parallel with =RegBank(100)=. Because =lw= traverses both =ALU= and =DMem= plus write-back (=1015=), =lw= strictly sets =T_clk= while =j= (=365=) sits idle for almost two-thirds of every cycle.
+Notice why =ALUSrc Mux= (=15=) adds to R-type and =beq= (where =RD2= leaves =RegBank= at =400= and passes through =ALUSrc Mux= to reach =415=), whereas on =lw= and =sw= the immediate passes through =ALUSrc Mux= after =Control= ($300 + 50 + 15 = 365$), arriving before =RegBank= read finishes at =400=. Similarly, ~Control(50) + ALUControl(50) = 100~ finishes in parallel with =RegBank(100)=. Because =lw= traverses both =ALU= and =DMem= plus write-back (=1015=), =lw= strictly sets =T_clk= while =j= (=365=) sits idle for almost two-thirds of every cycle.
 
 ** HW2 Q3 complete timestamp walkthrough
 
-In a single-cycle processor with clock period ~T = 250 ps~ starting at ~PC = 0x04003008~ (Instruction 1), 1-based instruction =k= runs during the half-open interval =[(k - 1) x T, k x T)=. For any non-boundary timestamp =t=, the executing instruction index is =ceil(t / T)=, and in straight-line execution its address is =0x04003008 + (k - 1) x 4=.
+In a single-cycle processor with clock period $T = 250 "ps"$ starting at ~PC = 0x04003008~ (Instruction 1), 1-based instruction =k= runs during the half-open interval =[(k - 1) x T, k x T)=. For any non-boundary timestamp =t=, the executing instruction index is $ceil(t / T)$, and in straight-line execution its address is =0x04003008 + (k - 1) x 4=.
 
 | Timestamp =t= | Calculation           | Active instruction | Active time window | Straight-line =PC= |
 |---------------+-----------------------+--------------------+--------------------+--------------------|
-| =530 ps=      | ~ceil(530 / 250) = 3~ | Instruction 3      | =[500, 750) ps=    | =0x04003010=       |
-| =1780 ps=     | ~ceil(1780 / 250) = 8~ | Instruction 8      | =[1750, 2000) ps=  | =0x04003024=       |
-| =3270 ps=     | ~ceil(3270 / 250) = 14~ | Instruction 14   | =[3250, 3500) ps=  | =0x0400303C=       |
+| =530 ps=      | $ceil(530 / 250) = 3$ | Instruction 3      | =[500, 750) ps=    | =0x04003010=       |
+| =1780 ps=     | $ceil(1780 / 250) = 8$ | Instruction 8      | =[1750, 2000) ps=  | =0x04003024=       |
+| =3270 ps=     | $ceil(3270 / 250) = 14$ | Instruction 14   | =[3250, 3500) ps=  | =0x0400303C=       |
 
-When HW2 Q3 traces a shift instruction such as =sll $rd, $rt, shamt= on the single-cycle datapath, note its R-type encoding: ~opcode = 000000~, ~rs = 00000~ (unused), ~rt = source register~, ~rd = destination register~, ~shamt = Instr[10:6]~, and ~funct = 000000~. Main Control outputs the standard R-type row (~RegDst = 1~, ~ALUSrc = 0~, ~MemtoReg = 0~, ~RegWrite = 1~, ~ALUOp = 10~), while the ALU takes =RD2= (=rt=) and the 5-bit =shamt= field rather than =RD1=.
+When HW2 Q3 traces a shift instruction such as =sll ~rd, ~rt, shamt= on the single-cycle datapath, note its R-type encoding: ~opcode = 000000~, ~rs = 00000~ (unused), ~rt = source register~, ~rd = destination register~, ~shamt = Instr[10:6]~, and ~funct = 000000~. Main Control outputs the standard R-type row (~RegDst = 1~, ~ALUSrc = 0~, ~MemtoReg = 0~, ~RegWrite = 1~, ~ALUOp = 10~), while the ALU takes =RD2= (=rt=) and the 5-bit =shamt= field rather than =RD1=.
 
 * Systematic stuck-at fault analysis (HW2 Q1)
 
@@ -214,7 +534,7 @@ When one control or status wire is stuck at =0= or =1=, test every row of the 9-
 
 Two details earn full credit on HW2 Q1:
 
-- For ~Zero = 1~, distinguish *not-taken* =beq= (broken) from *taken* =beq= (still jumps to the right target). Non-branch instructions have ~Branch = 0~, so ~0 AND 1 = 0~ keeps ~PCSrc = 0~.
+- For ~Zero = 1~, distinguish *not-taken* =beq= (broken) from *taken* =beq= (still jumps to the right target). Non-branch instructions have ~Branch = 0~, so ~0 AND 1 = 0~ keeps $"PCSrc" = 0$.
 - For ~RegWrite = 1~, =sw=, =beq=, and =j= still perform their memory write or PC update, *and* they silently overwrite a register on every execution, corrupting program state.
 
 * Stepping through all five instruction classes
@@ -262,16 +582,16 @@ finish:
 
 - Give the exact 9-signal Main Control row and 4-bit =ALUCtrl= for =sw $t0, 1000($s1)=.
 - Using DrMIPS latencies (~IMem=300~, ~RegBank=100~, ~ALU=100~, ~DMem=400~, ~Control=50~, ~Mux=15~), what is the ratio of =lw= delay to =j= delay?
-- With ~T_clk = 250 ps~ and start ~PC = 0x04003008~, which 1-based instruction executes at ~t = 3270 ps~, and what is its straight-line =PC=?
+- With $T_"clk" = 250 "ps"$ and start ~PC = 0x04003008~, which 1-based instruction executes at $t = 3270 "ps"$, and what is its straight-line =PC=?
 - What new datapath hardware is required to support =addi= on the 9-instruction single-cycle processor?
 - Why must =jr= force ~RegWrite = 0~ even though its opcode is =000000=?
 - Which instructions fail if =Branch= is stuck at =0=?
-- Suppose =beq $t0, $t1, L1= sits at ~PC = 0x00400020~ with signed offset =-4=. What is the branch target when ~$t0 =~ $t1=?
+- Suppose =beq $t0, $t1, L1= sits at ~PC = 0x00400020~ with signed offset =-4=. What is the branch target when ~$t0 == $t1~?
 
 #+BEGIN_SOLUTION
 - *Q1:* ~RegDst=X~, ~ALUSrc=1~, ~MemtoReg=X~, ~RegWrite=0~, ~MemRead=0~, ~MemWrite=1~, ~Branch=0~, ~Jump=0~, ~ALUOp=00~, ~ALUCtrl=0010~.
-- *Q2:* ~1015 / 365 = 2.78~ (=j= wastes 64 percent of the clock period waiting for of =lw= =T_clk=).
-- *Q3:* ~ceil(3270 / 250) = 14~ (Instruction 14), at ~0x04003008 + 13 x 4 = 0x0400303C~.
+- *Q2:* $1015 / 365 = 2.78$ (=j= wastes 64 percent of the clock period waiting for of =lw= =T_clk=).
+- *Q3:* $ceil(3270 / 250) = 14$ (Instruction 14), at ~0x04003008 + 13 x 4 = 0x0400303C~.
 - *Q4:* none; =addi= reuses ~RegDst=0~, ~ALUSrc=1~, ~MemtoReg=0~, ~RegWrite=1~, and ~ALUOp=00~ via one new Main Control row.
 - *Q5:* ~opcode = 000000~ normally asserts ~RegWrite = 1~ for R-type ALU ops; without gating ~RegWrite = 0~ on ~funct = 001000~, =jr= would attempt a spurious register write.
 - *Q6:* taken =beq= fails (always falls through to =PC + 4=); not-taken =beq= and all other instructions remain unaffected.

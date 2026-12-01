@@ -3,6 +3,84 @@
 
 A single-cycle MIPS processor completes every instruction in one clock cycle, which forces the clock period =T_clk= to equal the delay of the slowest instruction (=lw=). Every shorter instruction (=add=, =sw=, =beq=, =j=) pays that full worst-case delay while leaving unused hardware idle. This guide covers the two architectural ways MIPS removes that bottleneck: the *multi-cycle processor* (splitting work into 3 to 5 shorter FSM cycles with shared hardware) and the *5-stage pipeline* (overlapping five instructions at once across dedicated stage hardware and pipeline registers).
 
+* What actually matters
+
+- Splitting [[single-cycle-datapath-and-control]] execution into five balanced stages (=IF=, =ID=, =EX=, =MEM=, =WB=) shrinks the clock period to the slowest single stage ($T_"clk" = max(T_"stage") + T_"reg"$), raising steady-state throughput to 1 instruction per cycle even though individual latency slightly increases (see [[performance-and-amdahl]]).
+- Four inter-stage pipeline registers (=IF/ID=, =ID/EX=, =EX/MEM=, =MEM/WB=) latch instruction fields, operands, and control bits on each rising clock edge so five instructions can overlap cleanly in the datapath.
+- Because =WB= writes three cycles after =ID=, the 5-bit destination register (=rd= or =rt=) must travel alongside the data through =ID/EX -> EX/MEM -> MEM/WB= back to the Register File — otherwise =WB= overwrites the wrong instruction's register; remaining cross-instruction dependencies are resolved in [[pipeline-hazards-and-forwarding]].
+
+#+CAPTION: 5-stage MIPS pipeline Gantt chart (DrMIPS Lab 4 stage colors) reaching 1 instruction/cycle steady-state throughput at CC5.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let cream = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray = luma(130)
+
+// DrMIPS Lab 4 stage colors
+#let c-if = (fill: rgb("#E6F4F1"), text: rgb("#1A9988"))
+#let c-id = (fill: rgb("#E8F5E9"), text: rgb("#2E7D32"))
+#let c-ex = (fill: rgb("#FEF7E0"), text: rgb("#9A6700"))
+#let c-mem = (fill: rgb("#FDF3F0"), text: rgb("#C2553F"))
+#let c-wb = (fill: rgb("#F3E8FD"), text: rgb("#6B3FA0"))
+
+#let stg(lbl, pal) = table.cell(fill: pal.fill, align: center + horizon)[
+  #text(weight: "bold", size: 8pt, fill: pal.text)[#lbl]
+]
+#let empty = table.cell(fill: white)[]
+
+#block(fill: white, inset: 4pt)[
+  #text(weight: "bold", size: 9pt, fill: teal)[5-Stage MIPS Pipeline Gantt Chart (5 Independent Instructions)]
+  #v(2pt)
+  #text(size: 8pt, fill: gray)[DrMIPS Lab 4 stage colors: IF (teal), ID (green), EX (amber), MEM (coral), WB (purple)]
+  #v(6pt)
+
+  #table(
+    columns: (96pt, ..range(9).map(_ => 36pt)),
+    inset: (x: 4pt, y: 5pt),
+    stroke: 0.5pt + luma(210),
+    align: (left + horizon, ..range(9).map(_ => center + horizon)),
+    table.header(
+      table.cell(fill: cream)[#text(weight: "bold", fill: brown)[Instruction]],
+      ..range(1, 10).map(c => table.cell(
+        fill: if c == 5 { teal-bg } else { cream },
+      )[
+        #text(weight: "bold", size: 8pt, fill: if c == 5 { teal } else { brown })[CC#c]
+      ]),
+    ),
+    [#text(font: "DejaVu Sans Mono", size: 8pt)[lw \$t0, 0(\$s0)]],
+      stg("IF", c-if), stg("ID", c-id), stg("EX", c-ex), stg("MEM", c-mem), stg("WB", c-wb), empty, empty, empty, empty,
+    [#text(font: "DejaVu Sans Mono", size: 8pt)[add \$t1,\$s1,\$s2]],
+      empty, stg("IF", c-if), stg("ID", c-id), stg("EX", c-ex), stg("MEM", c-mem), stg("WB", c-wb), empty, empty, empty,
+    [#text(font: "DejaVu Sans Mono", size: 8pt)[sub \$t2,\$s3,\$s4]],
+      empty, empty, stg("IF", c-if), stg("ID", c-id), stg("EX", c-ex), stg("MEM", c-mem), stg("WB", c-wb), empty, empty,
+    [#text(font: "DejaVu Sans Mono", size: 8pt)[or  \$t3,\$s5,\$s6]],
+      empty, empty, empty, stg("IF", c-if), stg("ID", c-id), stg("EX", c-ex), stg("MEM", c-mem), stg("WB", c-wb), empty,
+    [#text(font: "DejaVu Sans Mono", size: 8pt)[sw \$t4, 4(\$s0)]],
+      empty, empty, empty, empty, stg("IF", c-if), stg("ID", c-id), stg("EX", c-ex), stg("MEM", c-mem), stg("WB", c-wb),
+  )
+
+  #v(6pt)
+  #grid(
+    columns: (206pt, 206pt),
+    column-gutter: 8pt,
+    box(width: 100%, fill: teal-bg, stroke: 0.7pt + teal, radius: 3pt, inset: (x: 6pt, y: 4pt))[
+      #text(size: 8pt, weight: "bold", fill: teal)[CC5 = Full Steady State:]
+      #text(size: 8pt, fill: luma(50))[ all 5 stages active simultaneously; 1 instruction completes every cycle (CC5..CC9).]
+    ],
+    box(width: 100%, fill: cream, stroke: 0.7pt + brown, radius: 3pt, inset: (x: 6pt, y: 4pt))[
+      #text(size: 8pt, weight: "bold", fill: brown)[Throughput = 1 inst/cycle:]
+      #text(size: 8pt, fill: luma(50))[ 5 instructions finish in #box[$5 + (5 - 1) = 9$] cycles instead of $5 times 5 = 25$.]
+    ],
+  )
+]
+#+END_SRC
+
 * Why single-cycle wastes clock time
 
 In the single-cycle datapath, =lw= traverses all five major hardware units in series: instruction memory, register file read, ALU address calculation, data memory read, and register file write-back. Because every instruction shares one fixed clock period, =T_sc= must be at least the sum of all five unit delays.
@@ -67,9 +145,9 @@ Consider the L7 p25 instruction mix: 25% =lw= (5 cycles), 10% =sw= (4 cycles), 1
 | =ALU= | 0.52   | 4      | 2.08                  |
 | *Total* | *1.00* | -    | *CPI_mc = 4.12*       |
 
-If the single-cycle clock is ~T_sc = 5T~ (~CPI_sc = 1~) and the multi-cycle clock is ~T_mc = T~ (~CPI_mc = 4.12~), the speedup is:
+If the single-cycle clock is $T_"sc" = 5T$ ($"CPI"_"sc" = 1$) and the multi-cycle clock is $T_"mc" = T$ ($"CPI"_"mc" = 4.12$), the speedup is:
 
-- ~Speedup = (CPI_sc * T_sc) / (CPI_mc * T_mc) = (1 * 5T) / (4.12 * T) = 1.214x~ (21.4% faster).
+- $"Speedup" = ("CPI"_"sc" times T_"sc") / ("CPI"_"mc" times T_"mc") = (1 times 5T) / (4.12 times T) = 1.214 "x"$ (21.4% faster).
 
 You do *not* get a =5x= speedup even though the clock is =5x= faster. Multi-cycle still executes only one instruction at a time, so four out of five functional units sit idle in every cycle.
 
@@ -79,32 +157,68 @@ You do *not* get a =5x= speedup even though the clock is =5x= faster. Multi-cycl
 
 Pipelining keeps every functional unit busy at once by splitting execution into five dedicated stages (*IF*, *ID*, *EX*, *MEM*, *WB*) separated by four *pipeline registers* (=IF/ID=, =ID/EX=, =EX/MEM=, =MEM/WB=). Separate instruction and data memories (caches) return so =IF= and =MEM= can both access memory in the same cycle without colliding.
 
-#+NAME: five-stage-pipeline-diagram
-#+BEGIN_SRC diagram
-+----+ +-----+ +----+ +-----+ +----+ +------+ +-----+ +------+ +----+
-| IF |>|IF/ID|>| ID |>|ID/EX|>| EX |>|EX/MEM|>| MEM |>|MEM/WB|>| WB |
-+----+ +-----+ +----+ +-----+ +----+ +------+ +-----+ +------+ +----+
-  IM     Reg     RF     Reg    ALU     Reg      DM      Reg      RF
+#+CAPTION: 5-stage MIPS pipeline stages, pipeline registers, and steady-state 9-cycle instruction overlap
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#let stg(name, hw) = box(
+  width: 48pt, inset: (x: 3pt, y: 5pt), radius: 2pt,
+  fill: rgb("#FAF6F2"), stroke: 0.85pt + rgb("#8A5A44"),
+)[#align(center)[*#name* #linebreak() #text(size: 8pt, fill: luma(65))[#hw]]]
 
-Cycle    1     2     3     4     5     6     7     8     9
-Inst 1  [IF ] [ID ] [EX ] [MEM] [WB ]
-Inst 2        [IF ] [ID ] [EX ] [MEM] [WB ]
-Inst 3              [IF ] [ID ] [EX ] [MEM] [WB ]
-Inst 4                    [IF ] [ID ] [EX ] [MEM] [WB ]
-Inst 5                          [IF ] [ID ] [EX ] [MEM] [WB ]
+#let preg(name) = box(
+  width: 44pt, inset: (x: 2pt, y: 5pt), radius: 2pt,
+  fill: rgb("#E6F4F1"), stroke: 0.8pt + rgb("#1A9988"),
+)[#align(center)[#text(size: 8pt, weight: "bold", fill: rgb("#1A9988"))[#name]]]
+
+#let cell(txt, active: true) = box(
+  width: 30pt, height: 15pt, radius: 1.5pt,
+  fill: if active { rgb("#F2F8F6") } else { none },
+  stroke: if active { 0.65pt + rgb("#1A9988") } else { none },
+)[#align(center + horizon)[#text(size: 8pt)[#txt]]]
+
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  align(center)[
+    #stack(dir: ltr, spacing: 3pt,
+      stg([IF], [IM]), preg([IF/ID]),
+      stg([ID], [RF]), preg([ID/EX]),
+      stg([EX], [ALU]), preg([EX/MEM]),
+      stg([MEM], [DM]), preg([MEM/WB]),
+      stg([WB], [RF]),
+    )
+  ],
+  align(center)[
+    #grid(
+      columns: (42pt, ..range(9).map(_ => 32pt)),
+      row-gutter: 3pt,
+      column-gutter: 2pt,
+      align: center + horizon,
+      [*Cycle*], ..range(1, 10).map(c => text(size: 8pt, weight: "bold")[C#c]),
+      [*Inst 1*], cell([IF]), cell([ID]), cell([EX]), cell([MEM]), cell([WB]), cell([], active: false), cell([], active: false), cell([], active: false), cell([], active: false),
+      [*Inst 2*], cell([], active: false), cell([IF]), cell([ID]), cell([EX]), cell([MEM]), cell([WB]), cell([], active: false), cell([], active: false), cell([], active: false),
+      [*Inst 3*], cell([], active: false), cell([], active: false), cell([IF]), cell([ID]), cell([EX]), cell([MEM]), cell([WB]), cell([], active: false), cell([], active: false),
+      [*Inst 4*], cell([], active: false), cell([], active: false), cell([], active: false), cell([IF]), cell([ID]), cell([EX]), cell([MEM]), cell([WB]), cell([], active: false),
+      [*Inst 5*], cell([], active: false), cell([], active: false), cell([], active: false), cell([], active: false), cell([IF]), cell([ID]), cell([EX]), cell([MEM]), cell([WB]),
+    )
+  ],
+)
 #+END_SRC
 
-At Cycle 5 the pipeline is full: five instructions occupy =WB=, =MEM=, =EX=, =ID=, and =IF= simultaneously. From Cycle 5 onward, one instruction completes every clock cycle (steady-state ~CPI = 1~ with no hazards).
+At Cycle 5 the pipeline is full: five instructions occupy =WB=, =MEM=, =EX=, =ID=, and =IF= simultaneously. From Cycle 5 onward, one instruction completes every clock cycle (steady-state $"CPI" = 1$ with no hazards).
 
 ** Throughput versus latency and deep-pipeline limits
 
 Pipelining improves *throughput* (instructions completed per second), not *latency* (time for one instruction from fetch to write-back). For =n= hazard-free instructions in a =k=-stage pipeline:
 
-- *Total cycles*: ~Total Cycles = n + k - 1~ (first instruction takes =k= cycles; remaining =n - 1= finish 1 cycle apart).
-- *Ideal speedup*: ~Speedup = (n * k) / (n + k - 1)~, which approaches =k= as =n -> infinity=.
-- *Real clock period*: ~T_pipe = max(t_stage) + t_reg~, where =t_reg= is the pipeline register setup plus clock-to-Q delay.
+$$ "Total Cycles" = n + k - 1, quad "Speedup"_"ideal" = (n dot k) / (n + k - 1), quad T_"pipe" = max(t_"stage") + t_"reg" $$
 
-Compare the HW2 Q4 non-pipelined processor (=3.0 ns= combinational delay) against balanced 5-stage and 12-stage pipelines with ~t_reg = 0.1 ns~:
+- *Total cycles*: $n + k - 1$ (the first instruction takes $k$ cycles; the remaining $n - 1$ finish 1 cycle apart).
+- *Ideal speedup*: approaches $k$ as $n -> oo$.
+- *Real clock period*: $T_"pipe" = max(t_"stage") + t_"reg"$, where $t_"reg"$ is the pipeline register setup plus clock-to-Q delay.
+
+Compare the HW2 Q4 non-pipelined processor (=3.0 ns= combinational delay) against balanced 5-stage and 12-stage pipelines with $t_"reg" = 0.1 "ns"$:
 
 | Design | Stage delay | =T_clk= | Single-inst. latency | Throughput | Speedup |
 |--------+-------------+---------+----------------------+------------+---------|
@@ -114,9 +228,136 @@ Compare the HW2 Q4 non-pipelined processor (=3.0 ns= combinational delay) agains
 | 12-stage ideal (~t_reg=0~) | =0.25 ns= | =0.25 ns= | =3.00 ns= | =4.000 GIPS= | =12.00x= |
 | 12-stage (~t_reg=0.1 ns~) | =0.25 ns= | =0.35 ns= | =4.20 ns= | =2.857 GIPS= | =8.57x= |
 
-Two exam takeaways follow directly from this table. First, =t_reg= hurts *both* throughput (raising =T_clk=) and latency (raising total delay by =k * t_reg=). Second, deeper pipelines hit diminishing returns: going from 5 to 12 stages (2.4x more stages) lifts throughput only 2.00x (=4.29x= to =8.57x=) because ~t_reg = 0.10 ns~ eats 28.6% of every 12-stage cycle, while single-instruction latency climbs from =3.50 ns= to =4.20 ns= (40% slower than non-pipelined). Unbalanced stages compound this loss because =T_pipe= is always capped by =max(t_stage) + t_reg=.
+Two exam takeaways follow directly from this table. First, =t_reg= hurts *both* throughput (raising =T_clk=) and latency (raising total delay by $k times t_"reg"$). Second, deeper pipelines hit diminishing returns: going from 5 to 12 stages (2.4x more stages) lifts throughput only 2.00x (=4.29x= to =8.57x=) because $t_"reg" = 0.10 "ns"$ eats 28.6% of every 12-stage cycle, while single-instruction latency climbs from =3.50 ns= to =4.20 ns= (40% slower than non-pipelined). Unbalanced stages compound this loss because =T_pipe= is always capped by $max(t_"stage") + t_"reg"$.
+
+#+NAME: pipeline-depth-lilaq-curve
+#+CAPTION: Ideal pipeline speedup ($S = k$) vs. real speedup with register overhead ($T_"comb" = 3.0 "ns"$, $t_"reg" = 0.1 "ns"$).
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/lilaq:0.6.0" as lq
+
+#let c-teal = rgb("#1A9988")
+#let c-brown = rgb("#8A5A44")
+#let c-coral = rgb("#C2553F")
+
+#set text(size: 8.5pt, fill: luma(35))
+
+#let ks = lq.linspace(1, 20, num: 200)
+#let s-ideal = ks.map(k => k)
+#let s-real = ks.map(k => 3.0 / (3.0 / k + 0.1))
+
+#let y5 = 3.0 / (3.0 / 5 + 0.1)
+#let y12 = 3.0 / (3.0 / 12 + 0.1)
+
+#lq.diagram(
+  width: 10cm,
+  height: 4.8cm,
+  xlim: (1, 20),
+  ylim: (0, 21),
+  xlabel: [Pipeline depth $k$ (stages)],
+  ylabel: [Speedup $S(k)$],
+  legend: (position: top + left, inset: 6pt, fill: white),
+
+  lq.plot((1, 5), (y5, y5), mark: none, stroke: (paint: c-coral, thickness: 0.7pt, dash: "dashed")),
+  lq.plot((1, 12), (y12, y12), mark: none, stroke: (paint: c-coral, thickness: 0.7pt, dash: "dashed")),
+
+  lq.plot(ks, s-ideal, mark: none, stroke: (paint: c-brown, thickness: 1.3pt, dash: "dashed"), label: [Ideal: $S(k) = k$]),
+  lq.plot(ks, s-real, mark: none, stroke: 1.8pt + c-teal, label: [Real: $3.0 / (3.0 / k + 0.1)$]),
+  lq.plot((5, 12), (y5, y12), stroke: none, color: c-coral, mark: "o"),
+
+  lq.place(5.6, 2.7, text(size: 8pt, fill: c-coral)[*5-stage:* $4.29 times$], align: left),
+  lq.place(12.6, 7.1, text(size: 8pt, fill: c-coral)[*12-stage:* $8.57 times$], align: left),
+  lq.place(13.0, 3.5, text(size: 8pt, fill: c-brown)[*Register overhead\ widens the gap*], align: left),
+)
+#+END_SRC
 
 * Pipeline register widths and the Write-Address bug
+
+#+CAPTION: Inter-stage pipeline registers and the 5-bit destination register carry-through path fixing the Write-Address bug.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#import "@preview/cetz:0.5.2"
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let cream = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray = luma(130)
+
+#let bw = 44pt
+#let bh = 34pt
+#let brh = 44pt
+#let gp = 8pt
+#let pitch = bw + gp
+#let cx(i) = bw / 2 + i * pitch
+
+#cetz.canvas(length: 1pt, {
+  import cetz.draw: *
+
+  let ah = (end: (symbol: ">", length: 3.4pt, width: 3.2pt))
+  let bk = 0.5pt
+  let stage-box(i, name, sub) = {
+    rect((cx(i) - bw / 2, -bh / 2), (cx(i) + bw / 2, bh / 2), radius: 2.5,
+      stroke: (paint: brown, thickness: 0.8pt), fill: cream)
+    content((cx(i), 4pt), text(weight: "bold", size: 9pt, fill: brown)[#name])
+    content((cx(i), -6.5pt), text(size: 8pt, fill: luma(70))[#sub])
+  }
+  let reg-box(i, name) = {
+    rect((cx(i) - bw / 2, -brh / 2), (cx(i) + bw / 2, brh / 2), radius: 2.5,
+      stroke: (paint: teal, thickness: 1pt), fill: teal-bg)
+    content((cx(i), 0pt), text(weight: "bold", size: 8pt, fill: teal)[#name])
+  }
+
+  // Five stages and the four inter-stage pipeline registers
+  stage-box(0, [IF], [IMem])
+  stage-box(2, [ID], [RegFile])
+  stage-box(4, [EX], [ALU])
+  stage-box(6, [MEM], [DMem])
+  stage-box(8, [WB], [Mux])
+  reg-box(1, [IF/ID])
+  reg-box(3, [ID/EX])
+  reg-box(5, [EX/MEM])
+  reg-box(7, [MEM/WB])
+
+  // Stage-to-stage datapath
+  for i in range(8) {
+    line((cx(i) + bw / 2, 0pt), (cx(i + 1) - bw / 2 - bk, 0pt), mark: ah,
+      stroke: (paint: gray, thickness: 0.8pt))
+  }
+
+  // RegDst mux below EX
+  rect((cx(4) - 24pt, -55pt), (cx(4) + 24pt, -25pt), radius: 2.5,
+    stroke: (paint: coral, thickness: 0.9pt), fill: coral-bg)
+  content((cx(4), -33.5pt), text(weight: "bold", size: 8.5pt, fill: coral)[RegDst])
+  content((cx(4), -45pt), text(size: 8pt, fill: coral)[rt / rd (5b)])
+
+  // 5-bit destination: ID/EX -> RegDst -> EX/MEM -> MEM/WB -> RegFile (ID)
+  line((cx(3), -brh / 2), (cx(3), -40pt), (cx(4) - 24pt - bk, -40pt), mark: ah,
+    stroke: (paint: coral, thickness: 1.3pt))
+  line((cx(4) + 24pt, -40pt), (cx(5) - 12pt, -40pt), (cx(5) - 12pt, -brh / 2 - bk), mark: ah,
+    stroke: (paint: coral, thickness: 1.3pt))
+  line((cx(5) + 12pt, -brh / 2), (cx(5) + 12pt, -62pt), (cx(7) - 10pt, -62pt), (cx(7) - 10pt, -brh / 2 - bk), mark: ah,
+    stroke: (paint: coral, thickness: 1.3pt))
+  line((cx(7) + 10pt, -brh / 2), (cx(7) + 10pt, -76pt), (cx(2), -76pt), (cx(2), -bh / 2 - bk), mark: ah,
+    stroke: (paint: coral, thickness: 1.4pt))
+  content((cx(4), -88pt), text(weight: "bold", size: 8pt, fill: coral)[Write Reg (5-bit rd/rt)])
+
+  // 32-bit write data: WB -> RegFile (ID)
+  line((cx(8), bh / 2), (cx(8), 34pt), (cx(2), 34pt), (cx(2), bh / 2 + bk), mark: ah,
+    stroke: (paint: teal, thickness: 1.1pt))
+  content((cx(5), 43pt), text(weight: "bold", size: 8pt, fill: teal)[Write Data (32-bit) from WB])
+})
+
+#v(8pt)
+#block(width: 460pt, fill: coral-bg, stroke: 0.8pt + coral, radius: 4pt, inset: (x: 7pt, y: 5pt))[
+  #text(weight: "bold", size: 8pt, fill: coral)[Write-Address Carry-Through Fix:]
+  #text(size: 8pt, fill: luma(50))[ 5-bit destination (rd/rt) rides ID/EX → EX/MEM → MEM/WB back to RegFile so WB writes to the right instruction, not the one currently in ID.]
+]
+#+END_SRC
 
 ** Exact pipeline register bit-width calculation
 
@@ -158,7 +399,7 @@ Watch the =MemtoReg= polarity convention across lecture decks: L6 (and Patterson
 
 * Hazard-free pipeline trace in MIPS
 
-The runnable block below initializes =$s0..$s6=, then executes four independent instructions (=I1..I4=) targeting disjoint destination registers =$t0..$t3= with zero hazards. The browser MIPS kernel runs instructions sequentially to compute the printed values, while the staircase table shows how a 5-stage hardware pipeline overlaps =I1..I4= across ~n + k - 1 = 4 + 5 - 1 = 8~ cycles.
+The runnable block below initializes =$s0..$s6=, then executes four independent instructions (=I1..I4=) targeting disjoint destination registers =$t0..$t3= with zero hazards. The browser MIPS kernel runs instructions sequentially to compute the printed values, while the staircase table shows how a 5-stage hardware pipeline overlaps =I1..I4= across $n + k - 1 = 4 + 5 - 1 = 8$ cycles.
 
 #+EXERCISE: Verify 4-instruction hazard-free pipeline results
 #+CHECK: 17 42 28 15
@@ -223,12 +464,12 @@ Exact 8-cycle hardware pipeline schedule for =I1..I4= once =I1= enters =IF= at C
 | =sub $t2, $s3, $s4= | - | -  | IF | ID  | EX  | MEM | WB | -  |
 | =or $t3, $s5, $s6= | -  | -  | -  | IF  | ID  | EX  | MEM | WB |
 
-At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2= in =EX=, =I3= in =ID=, =I4= in =IF=). On a non-pipelined 5-cycle processor, these four instructions would require =20= cycles instead of =8= (=2.5x= speedup for ~n = 4~).
+At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2= in =EX=, =I3= in =ID=, =I4= in =IF=). On a non-pipelined 5-cycle processor, these four instructions would require =20= cycles instead of =8= (=2.5x= speedup for $n = 4$).
 
 * Drill
 
 - *Q1.* A program mix has 30% =lw=, 15% =sw=, 15% =beq=, 5% =j=, and 35% R-type instructions. Compute =CPI_mc= on the 10-state multi-cycle MIPS processor and its speedup over a single-cycle processor whose clock is =5x= slower.
-- *Q2.* An unbalanced 5-stage datapath has stage delays ~IF = 200 ps~, ~ID = 150 ps~, ~EX = 250 ps~, ~MEM = 300 ps~, and ~WB = 100 ps~ (sum =1000 ps=). Pipeline registers add ~t_reg = 20 ps~ per stage. Compute =T_pipe=, single-instruction latency, steady-state throughput speedup, and total time for ~n = 100~ hazard-free instructions.
+- *Q2.* An unbalanced 5-stage datapath has stage delays ~IF = 200 ps~, ~ID = 150 ps~, ~EX = 250 ps~, ~MEM = 300 ps~, and ~WB = 100 ps~ (sum =1000 ps=). Pipeline registers add $t_"reg" = 20 "ps"$ per stage. Compute =T_pipe=, single-instruction latency, steady-state throughput speedup, and total time for $n = 100$ hazard-free instructions.
 - *Q3.* On Cycle 5 of =straight-line-pipe= above, which instruction's destination register sits in =MEM/WB=, which sits in =EX/MEM=, and which sits in =ID/EX=?
 - *Q4.* Why does =IR= require an explicit =IRWrite= control signal in the multi-cycle FSM (=S0=), whereas =A=, =B=, =MDR=, and =ALUOut= need no write-enable signals?
 - *Q5.* For =sw $t2, 16($s1)=, list the exact values of all 9 pipelined control bits in =ID/EX=, the 5 remaining bits in =EX/MEM=, and the 2 remaining bits in =MEM/WB=.
@@ -236,7 +477,7 @@ At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2=
 
 #+BEGIN_SOLUTION
 - *A1.* ~CPI_mc = 0.30*5 + 0.15*4 + 0.15*3 + 0.05*3 + 0.35*4 = 1.50 + 0.60 + 0.45 + 0.15 + 1.40 = 4.10~. Speedup = ~(1 * 5T) / (4.10 * T) = 1.220x~ (about 22.0% faster).
-- *A2.* ~T_pipe = max(200, 150, 250, 300, 100) + 20 = 320 ps~. Single-instruction latency = ~5 * 320 = 1600 ps~. Steady-state speedup = ~1000 / 320 = 3.125x~. Total time for ~n = 100~ is ~(100 + 5 - 1) * 320 = 104 * 320 = 33,280 ps = 33.28 ns~.
+- *A2.* ~T_pipe = max(200, 150, 250, 300, 100) + 20 = 320 ps~. Single-instruction latency = $5 times 320 = 1600 "ps"$. Steady-state speedup = $1000 / 320 = 3.125 "x"$. Total time for $n = 100$ is ~(100 + 5 - 1) * 320 = 104 * 320 = 33,280 ps = 33.28 ns~.
 - *A3.* At Cycle 5, =I1= is in =WB= (so =MEM/WB= holds =$t0=), =I2= is in =MEM= (so =EX/MEM= holds =$t1=), and =I3= is in =EX= (so =ID/EX= holds ~rd = $t2~ alongside ~rt = $s4~).
 - *A4.* =IR= must hold the instruction bits across Steps 2 to 5 even when unified memory is read for data in =S3=; without ~IRWrite = 0~ after =S0=, data reads would overwrite =IR=. =A=, =B=, =MDR=, and =ALUOut= are consumed on the next cycle, so overwriting them every cycle never destroys live state.
 - *A5.* =ID/EX= (9 bits): ~RegDst=X, ALUOp1=0, ALUOp0=0, ALUSrc=1, Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X~. =EX/MEM= (5 bits): ~Branch=0, MemRead=0, MemWrite=1, RegWrite=0, MemtoReg=X~. =MEM/WB= (2 bits): ~RegWrite=0, MemtoReg=X~.
@@ -245,10 +486,10 @@ At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2=
 
 * Common traps
 
-- *Expecting 5x speedup from multi-cycle*: cutting the clock by =5x= while =CPI= rises from =1= to =4.12= yields only ~5 / 4.12 = 1.214x~ speedup, not =5x=.
+- *Expecting 5x speedup from multi-cycle*: cutting the clock by =5x= while =CPI= rises from =1= to =4.12= yields only $5 / 4.12 = 1.214 "x"$ speedup, not =5x=.
 - *Confusing throughput with latency*: pipelining lifts steady-state throughput up to =k= times, but single-instruction latency stays unchanged (ideal) or gets *worse* once =t_reg= or unbalanced stages appear.
-- *Ignoring diminishing returns in deep pipelines*: adding stages reduces combinational delay per stage, but fixed =t_reg= eats a growing fraction of every cycle and inflates latency by =k * t_reg=.
-- *Forgetting the =k - 1= fill/drain cycles*: =n= instructions in a ~k=-stage pipeline take =n + k - 1~ cycles, not =n= cycles.
+- *Ignoring diminishing returns in deep pipelines*: adding stages reduces combinational delay per stage, but fixed =t_reg= eats a growing fraction of every cycle and inflates latency by $k times t_"reg"$.
+- *Forgetting the $k - 1$ fill/drain cycles*: =n= instructions in a ~k=-stage pipeline take =n + k - 1~ cycles, not =n= cycles.
 - *Reading =WriteReg= from =IF/ID=*: by Cycle 5, =IF/ID= holds an instruction three cycles younger; =WriteReg= must travel through =ID/EX=, =EX/MEM=, and =MEM/WB=.
 - *Forgetting =RD2= in =EX/MEM= or =rs= in =ID/EX=*: =sw= needs =RD2= (32 bits) in =MEM= to supply store data, and forwarding needs =rs= (5 bits) in =ID/EX= to detect RAW hazards.
 - *Ignoring =MemtoReg= mux polarity*: check the =0= / =1= labels on the exam's WB mux diagram instead of memorizing one polarity blindly.

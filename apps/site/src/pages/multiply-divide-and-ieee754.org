@@ -3,6 +3,12 @@
 
 Addition and subtraction finish in a single ALU pass, so a 32-bit processor completes them in one cycle. Multiplication and division produce double-width products or quotient-remainder pairs, requiring multi-step shift-and-add datapaths and dedicated =HI= and =LO= registers. Floating-point hardware extends integer arithmetic to real numbers by packing a sign, a biased exponent, and a normalized binary fraction into 32 or 64 bits under IEEE 754.
 
+* What actually matters
+
+- *Integer multiply and divide trade hardware for cycles:* 32-bit multiplication yields a 64-bit product in =HI=/=LO= via repeated shift-and-add (extending integer arithmetic from [[mips-isa-and-arithmetic]] and [[number-systems-and-twos-complement]]), while division places the quotient in =LO= and remainder in =HI=.
+- *IEEE 754 packs dynamic range into 32 bits:* Single-precision =float= uses 1 sign bit, an 8-bit biased exponent (bias 127), and a 23-bit fraction with an implicit leading 1, giving normalized value $(-1)^s times 1.F times 2^(E - 127)$.
+- *Special encodings and latency impact datapaths:* Reserved all-zeros and all-ones exponents encode zero, denormals, infinity, and NaN, while multi-cycle multiply and FP operations directly affect CPI in [[performance-and-amdahl]] and [[multicycle-and-pipelining]].
+
 * Integer multiplication hardware
 
 ** Paper-and-pencil binary multiply
@@ -16,23 +22,87 @@ Because hardware adders operate on two operands at a time rather than summing 32
 The baseline sequential multiplier uses a 64-bit Multiplicand register (loaded in the lower 32 bits), a 64-bit ALU, a 64-bit Product register initialized to =0=, and a 32-bit Multiplier register. Each of the 32 iterations tests bit 0 of the Multiplier, conditionally adds the Multiplicand into Product, shifts Multiplicand left by 1, and shifts Multiplier right by 1. At 4 to 5 micro-operations per iteration, a 32-bit multiply takes 128 to 160 steps.
 
 #+NAME: seq-mult-diagram
-#+BEGIN_SRC diagram
-  +------------------------------+      +------------------+
-  |  64-bit Multiplicand (<< 1)  |      | 32-bit Multiplier|
-  +--------------+---------------+      |     (>> 1)       |
-                 |                      +--------+---------+
-                 v                               | bit 0
-            +----------+                         v
-            |64-bit ALU| <--- write enable --- [Control]
-            +----+-----+
-                 |
-                 v
-  +------------------------------+
-  |     64-bit Product (init 0)  |
-  +------------------------------+
+#+NAME: fig-shift-add-multiplier
+#+CAPTION: 32-bit shift-and-add multiplier datapath and control loop.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#diagram(
+  spacing: (28pt, 22pt),
+  node-corner-radius: 4pt,
+  edge-stroke: 0.9pt + luma(130),
+
+  node((0, 0),
+    [
+      #text(fill: rgb("#1A9988"))[*Multiplicand*] \
+      64-bit (`Shift left << 1`)
+    ],
+    fill: rgb("#E6F4F1"),
+    stroke: 1pt + rgb("#1A9988"),
+    width: 130pt,
+    name: <mcand>,
+  ),
+
+  node((2, 0),
+    [
+      #text(fill: rgb("#8A5A44"))[*Multiplier*] \
+      32-bit (`Shift right >> 1`)
+    ],
+    fill: rgb("#FAF6F2"),
+    stroke: 1pt + rgb("#8A5A44"),
+    width: 130pt,
+    name: <mult>,
+  ),
+
+  node((0, 1),
+    [
+      #text(fill: rgb("#1A9988"))[*64-bit ALU*] \
+      (`Product + Multiplicand`)
+    ],
+    fill: rgb("#F2F8F6"),
+    stroke: 1pt + rgb("#1A9988"),
+    width: 130pt,
+    name: <alu>,
+  ),
+
+  node((2, 1),
+    [
+      #text(fill: rgb("#C2553F"))[*Control Unit*] \
+      Test `Multiplier[0]` (32 steps)
+    ],
+    fill: rgb("#FDF3F0"),
+    stroke: 1pt + rgb("#C2553F"),
+    width: 130pt,
+    name: <ctrl>,
+  ),
+
+  node((0, 2),
+    [
+      #text(fill: rgb("#1A9988"))[*Product*] \
+      64-bit (`Write`)
+    ],
+    fill: rgb("#E6F4F1"),
+    stroke: 1pt + rgb("#1A9988"),
+    width: 130pt,
+    name: <prod>,
+  ),
+
+  // Data paths
+  edge(<mcand>, <alu>, "->", stroke: 1pt + rgb("#1A9988"), label: text(size: 8pt)[64b], label-side: right, label-sep: 5pt),
+  edge(<alu>, <prod>, "->", stroke: 1pt + rgb("#1A9988"), label: text(size: 8pt)[64b], label-side: right, label-sep: 5pt),
+  edge(<prod>, <alu>, "->", bend: -45deg, stroke: 1pt + rgb("#1A9988"), label: text(size: 8pt)[64b], label-side: right, label-sep: 5pt),
+
+  // Control paths
+  edge(<mult>, <ctrl>, "->", bend: -20deg, stroke: 0.9pt + rgb("#8A5A44"), label: text(fill: rgb("#8A5A44"), size: 8pt)[LSB], label-side: right, label-sep: 5pt),
+  edge(<ctrl>, <mult>, "->", bend: -20deg, stroke: (paint: rgb("#C2553F"), thickness: 0.8pt, dash: "dashed"), label: text(fill: rgb("#C2553F"), size: 8pt)[Shift right], label-side: right, label-sep: 5pt),
+  edge(<ctrl>, <mcand>, "->", stroke: (paint: rgb("#C2553F"), thickness: 0.8pt, dash: "dashed"), label: text(fill: rgb("#C2553F"), size: 8pt)[Shift left], label-side: left, label-sep: 5pt),
+  edge(<ctrl>, <prod>, "->", stroke: (paint: rgb("#C2553F"), thickness: 0.8pt, dash: "dashed"), label: text(fill: rgb("#C2553F"), size: 8pt)[Write if #linebreak() LSB = 1], label-side: left, label-sep: 7pt),
+)
 #+END_SRC
 
-Tracing 4-bit unsigned ~2 * 3 = 6~ (multiplicand =0010=, multiplier =0011=) shows the baseline register state after each iteration.
+Tracing 4-bit unsigned $2 times 3 = 6$ (multiplicand =0010=, multiplier =0011=) shows the baseline register state after each iteration.
 
 | Iter | Multiplier | Multiplicand | Action | Product |
 |------+------------+--------------+----------------------+-------------|
@@ -53,25 +123,58 @@ The refined multiplier halves the ALU width to 32 bits and eliminates the separa
 - Shift the entire 64-bit Product register right by 1 bit.
 - Repeat for =N= iterations (=32= for MIPS, =4= for 4-bit operands).
 
-#+NAME: refined-mult-diagram
-#+BEGIN_SRC diagram
-  +-------------------+
-  |32-bit Multiplicand|
-  +---------+---------+
-            |
-            v
-       +----------+          write upper 32
-       |32-bit ALU| <----------------------- [Control]
-       +----+-----+                              ^
-            |                                    | bit 0
-            v                                    |
-  +--------------------+-----------------+-------+
-  |  Upper 32 (init 0) | Lower 32 (Mult) | (>> 1)
-  +--------------------+-----------------+
-              64-bit Product
+#+CAPTION: Refined 32-bit ALU multiplier datapath sharing a single 64-bit Product register.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8": diagram, node, edge, shapes
+
+#let c-teal = rgb("#1A9988")
+#let c-teal-soft = rgb("#E6F4F1")
+#let c-teal-pale = rgb("#F2F8F6")
+#let c-brown = rgb("#8A5A44")
+#let c-brown-soft = rgb("#FAF6F2")
+#let c-coral = rgb("#C2553F")
+#let c-coral-soft = rgb("#FDF3F0")
+#let c-gray = luma(140)
+
+#set text(size: 8.5pt, fill: luma(35))
+
+#diagram(
+  spacing: (16mm, 11mm),
+  edge-stroke: 1pt + c-gray,
+  edge-corner-radius: 5pt,
+
+  node((0, 0), align(center)[*32-bit Multiplicand*], name: <mcand>, shape: rect, corner-radius: 4pt, fill: c-teal-soft, stroke: 1.1pt + c-teal, inset: 7pt, width: 52mm),
+  node((0, 1), align(center)[*32-bit ALU* #linebreak() #text(size: 8pt, fill: c-brown)[Add Upper 32 + Multiplicand]], name: <alu>, shape: shapes.hexagon, fill: c-brown-soft, stroke: 1.1pt + c-brown, inset: 6pt),
+  node((2, 1), align(center)[*Control* #linebreak() #text(size: 8pt, fill: c-coral)[Test `Product[0]`] #linebreak() #text(size: 8pt, fill: luma(90))[32 iterations]], name: <ctrl>, shape: rect, corner-radius: 4pt, fill: c-coral-soft, stroke: 1.1pt + c-coral, inset: 7pt, width: 32mm),
+  node(
+    (0, 2.2),
+    align(center)[
+      *64-bit Product* #text(size: 8pt, fill: c-teal)[(`>> 1`)]
+      #v(2pt)
+      #table(
+        columns: (1fr, 1fr),
+        stroke: 0.6pt + c-teal,
+        inset: 4pt,
+        fill: (c-teal-pale, c-teal-soft),
+        align: center,
+        [*Upper 32* #linebreak() #text(size: 8pt, fill: luma(85))[(init 0)]],
+        [*Lower 32* #linebreak() #text(size: 8pt, fill: luma(85))[(Multiplier)]],
+      )
+    ],
+    name: <prod>, shape: rect, corner-radius: 4pt, fill: white, stroke: 1.2pt + c-teal, inset: 6pt, width: 52mm,
+  ),
+
+  edge(<mcand>, <alu>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[32 bits], label-side: right),
+  edge(<alu>, <prod>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[Write Upper 32], label-side: right),
+  edge(<prod>, (-1.25, 2.2), (-1.25, 1), <alu>, "-|>", stroke: 1pt + c-gray, label: text(size: 8pt, fill: luma(80))[Upper 32], label-side: left),
+  edge(<ctrl>, <alu>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[Add?], label-side: right),
+  edge(<ctrl>, (2, 2.2), <prod>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[Write / Shift `>> 1`], label-side: left),
+  edge(<prod>, (0, 3.05), (2.65, 3.05), (2.65, 1), <ctrl>, "-|>", stroke: 1.1pt + c-coral, label: text(size: 8pt, fill: c-coral)[`Product[0]` (LSB)], label-side: right),
+)
 #+END_SRC
 
-Tracing 4-bit unsigned ~6 * 5 = 30~ (multiplicand =0110=, multiplier =0101=) through all 4 iterations shows how the multiplier shifts out of the lower half as the product builds from the top down.
+Tracing 4-bit unsigned $6 times 5 = 30$ (multiplicand =0110=, multiplier =0101=) through all 4 iterations shows how the multiplier shifts out of the lower half as the product builds from the top down.
 
 | Iter | Step | Test LSB | Upper half | Lower half | 8-bit Product |
 |------+--------------+----------+------------+------------+---------------|
@@ -96,7 +199,7 @@ The sign-magnitude hardware strategy converts both operands to unsigned magnitud
 - Run the 32-bit unsigned multiplier to produce a 64-bit magnitude product.
 - If the recorded output sign is =1=, take the 64-bit two's complement of the product.
 
-Booth's algorithm avoids pre-conversion and post-negation by scanning overlapping pairs of multiplier bits ~(bit_i, bit_{i-1})~ with an implicit ~bit_{-1} = 0~. Because a run of ones such as ~01110~ equals ~10000 - 00010~, Booth replaces the entire run with one subtraction at the start and one addition at the end, then shifts the Product register arithmetically right to preserve the sign bit.
+Booth's algorithm avoids pre-conversion and post-negation by scanning overlapping pairs of multiplier bits ~(bit_i, bit_{i-1})~ with an implicit $"bit_"(-1) = 0$. Because a run of ones such as ~01110~ equals $10000 - 00010$, Booth replaces the entire run with one subtraction at the start and one addition at the end, then shifts the Product register arithmetically right to preserve the sign bit.
 
 | =bit_i= | =bit_{i-1}= | Transition | Action on upper half of Product |
 |---------+-------------+------------------+---------------------------------|
@@ -109,30 +212,50 @@ Booth's algorithm avoids pre-conversion and post-negation by scanning overlappin
 
 ** Division identity and restoring algorithm
 
-Integer division satisfies the identity ~Dividend = Quotient * Divisor + Remainder~, with ~0 <= Remainder < Divisor~ for unsigned operands.
+Integer division satisfies the identity $"Dividend" = "Quotient" times "Divisor" + "Remainder"$, with $0 <= "Remainder" < "Divisor"$ for unsigned operands.
 
 The baseline restoring divider uses a 64-bit Divisor register (32-bit divisor loaded into the upper half), a 64-bit Remainder register initialized to the 32-bit Dividend in its lower half, a 64-bit ALU, and a 32-bit Quotient register cleared to =0=. On each of 33 iterations (for 32-bit operands):
 
 - Subtract Divisor from Remainder and write the difference into Remainder.
-- If ~Remainder >= 0~, shift Quotient left by 1 and set its new LSB to =1=.
-- If ~Remainder < 0~, restore Remainder by adding Divisor back, then shift Quotient left by 1 and set its new LSB to =0=.
+- If $"Remainder" >= 0$, shift Quotient left by 1 and set its new LSB to =1=.
+- If $"Remainder" < 0$, restore Remainder by adding Divisor back, then shift Quotient left by 1 and set its new LSB to =0=.
 - Shift the Divisor register right by 1.
 
-#+NAME: restoring-div-diagram
-#+BEGIN_SRC diagram
-  +------------------------------+      +------------------+
-  |    64-bit Divisor (>> 1)     |      | 32-bit Quotient  |
-  +--------------+---------------+      |     (<< 1)       |
-                 |                      +--------+---------+
-                 v                               ^
-            +----------+                         | set LSB 0/1
-            |64-bit ALU| <--- sub / restore -- [Control]
-            +----+-----+                         ^
-                 |                               | sign bit
-                 v                               |
-  +------------------------------+---------------+
-  |  64-bit Remainder (init Div) |
-  +------------------------------+
+#+CAPTION: Restoring 32-bit integer divider datapath with trial subtraction, sign check, and conditional restore.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8": diagram, node, edge, shapes
+
+#let c-teal = rgb("#1A9988")
+#let c-teal-soft = rgb("#E6F4F1")
+#let c-teal-pale = rgb("#F2F8F6")
+#let c-brown = rgb("#8A5A44")
+#let c-brown-soft = rgb("#FAF6F2")
+#let c-coral = rgb("#C2553F")
+#let c-coral-soft = rgb("#FDF3F0")
+#let c-gray = luma(140)
+
+#set text(size: 8.5pt, fill: luma(35))
+
+#diagram(
+  spacing: (16mm, 14mm),
+  edge-stroke: 1pt + c-gray,
+  edge-corner-radius: 5pt,
+
+  node((0, 0), align(center)[*64-bit Divisor* #text(size: 8pt, fill: c-teal)[(`>> 1`)] #linebreak() #text(size: 8pt, fill: luma(85))[Init: Upper 32 = Divisor, Lower 32 = 0]], name: <divr>, shape: rect, corner-radius: 4pt, fill: c-teal-soft, stroke: 1.1pt + c-teal, inset: 7pt, width: 52mm),
+  node((0, 1.1), align(center)[*64-bit ALU* #linebreak() #text(size: 8pt, fill: c-brown)[Subtract / Add (Restore)]], name: <alu>, shape: shapes.hexagon, fill: c-brown-soft, stroke: 1.1pt + c-brown, inset: 6pt),
+  node((0, 2.2), align(center)[*64-bit Remainder* #linebreak() #text(size: 8pt, fill: luma(85))[Init: Lower 32 = Dividend]], name: <rem>, shape: rect, corner-radius: 4pt, fill: c-teal-pale, stroke: 1.1pt + c-teal, inset: 7pt, width: 52mm),
+  node((2.1, 1.1), align(center)[*Control* #linebreak() #text(size: 8pt, fill: c-coral)[Sub / Test Sign / Restore] #linebreak() #text(size: 8pt, fill: luma(90))[33 iterations]], name: <ctrl>, shape: rect, corner-radius: 4pt, fill: c-coral-soft, stroke: 1.1pt + c-coral, inset: 7pt, width: 38mm),
+  node((2.1, 2.2), align(center)[*32-bit Quotient* #linebreak() #text(size: 8pt, fill: c-brown)[`<< 1`, set LSB `0` / `1`]], name: <quot>, shape: rect, corner-radius: 4pt, fill: c-brown-soft, stroke: 1.1pt + c-brown, inset: 7pt, width: 38mm),
+
+  edge(<divr>, <alu>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[64 bits], label-side: right),
+  edge(<alu>, <rem>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[Write 64 bits], label-side: right),
+  edge(<rem>, (-1.35, 2.2), (-1.35, 1.1), <alu>, "-|>", stroke: 1pt + c-gray, label: text(size: 8pt, fill: luma(80))[64 bits], label-side: left),
+  edge(<ctrl>, (2.1, 0), <divr>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[Shift `>> 1`], label-side: right),
+  edge(<ctrl>, <alu>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[Sub / Restore], label-side: right),
+  edge(<ctrl>, <quot>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[`<< 1`, LSB `0`/`1`], label-side: left),
+  edge(<rem>, (1.05, 2.2), (1.05, 1.55), <ctrl>, "-|>", stroke: 1.1pt + c-coral, label: text(size: 8pt, fill: c-coral)[Sign #linebreak() (Rem < 0?)], label-pos: 0.62, label-sep: 7pt, label-side: right),
+)
 #+END_SRC
 
 ** Refined 32-bit ALU divider and 4-bit trace
@@ -144,30 +267,30 @@ Like the refined multiplier, the refined divider cuts the ALU to 32 bits and mer
 - If the result is ~>= 0~, keep the difference in the upper half and set bit 0 of the lower half to =1=.
 - If the result is ~< 0~, restore the upper half by adding Divisor back and leave bit 0 of the lower half as =0=.
 
-After =N= iterations, the upper half holds the Remainder and the lower half holds the Quotient. Tracing 4-bit unsigned ~7 / 2~ (dividend =0111=, divisor =0010=) through all 4 iterations shows every shift, trial subtraction, and restore decision.
+After =N= iterations, the upper half holds the Remainder and the lower half holds the Quotient. Tracing 4-bit unsigned $7 / 2$ (dividend =0111=, divisor =0010=) through all 4 iterations shows every shift, trial subtraction, and restore decision.
 
 | Iter | Step | Trial upper - =0010= | Upper (Rem) | Lower (Quot) |
 |------+------------------------+----------------------+-------------+--------------|
 | 0 | init | - | =0000= | =0111= |
 | 1a | shift left 1 | - | =0000= | =1110= |
-| 1b | sub, restore, ~Q0=0~ | ~0000 - 0010 < 0~ | =0000= | =1110= |
+| 1b | sub, restore, ~Q0=0~ | $0000 - 0010 < 0$ | =0000= | =1110= |
 | 2a | shift left 1 | - | =0001= | =1100= |
-| 2b | sub, restore, ~Q0=0~ | ~0001 - 0010 < 0~ | =0001= | =1100= |
+| 2b | sub, restore, ~Q0=0~ | $0001 - 0010 < 0$ | =0001= | =1100= |
 | 3a | shift left 1 | - | =0011= | =1000= |
-| 3b | sub, keep, ~Q0=1~ | ~0011 - 0010 = 0001~ | =0001= | =1001= |
+| 3b | sub, keep, ~Q0=1~ | $0011 - 0010 = 0001$ | =0001= | =1001= |
 | 4a | shift left 1 | - | =0011= | =0010= |
-| 4b | sub, keep, ~Q0=1~ | ~0011 - 0010 = 0001~ | =0001= | =0011= |
+| 4b | sub, keep, ~Q0=1~ | $0011 - 0010 = 0001$ | =0001= | =0011= |
 
-Final register split: Quotient =0011= (=3=) and Remainder =0001= (=1=). Check the identity: ~3 * 2 + 1 = 7~.
+Final register split: Quotient =0011= (=3=) and Remainder =0001= (=1=). Check the identity: $3 times 2 + 1 = 7$.
 
 ** Signed division and divide-by-zero in MIPS
 
-Signed division converts both operands to unsigned magnitudes, runs unsigned division, negates the quotient if ~sign(Dividend) XOR sign(Divisor) == 1~, and gives the remainder the same sign as the dividend. That preserves ~Dividend = Quotient * Divisor + Remainder~ with truncation toward zero:
+Signed division converts both operands to unsigned magnitudes, runs unsigned division, negates the quotient if ~sign(Dividend) XOR sign(Divisor) == 1~, and gives the remainder the same sign as the dividend. That preserves $"Dividend" = "Quotient" times "Divisor" + "Remainder"$ with truncation toward zero:
 
-- ~+7 / +2~ gives ~Q = +3, R = +1~ (~3 * 2 + 1 = 7~).
-- ~-7 / +2~ gives ~Q = -3, R = -1~ (~-3 * 2 + (-1) = -7~).
-- ~+7 / -2~ gives ~Q = -3, R = +1~ (~-3 * (-2) + 1 = 7~).
-- ~-7 / -2~ gives ~Q = +3, R = -1~ (~3 * (-2) + (-1) = -7~).
+- $+7 / +2$ gives ~Q = +3, R = +1~ ($3 times 2 + 1 = 7$).
+- $-7 / +2$ gives ~Q = -3, R = -1~ ($-3 times 2 + (-1) = -7$).
+- $+7 / -2$ gives ~Q = -3, R = +1~ ($-3 times (-2) + 1 = 7$).
+- $-7 / -2$ gives ~Q = +3, R = -1~ ($3 times (-2) + (-1) = -7$).
 
 Hardware MIPS =div= and =divu= do *not* trap when the divisor is zero; =HI= and =LO= become undefined. Compilers insert an explicit guard such as =beq $t1, $zero, div_zero= before =div= when language rules require an exception. Our teaching MIPS kernel stops cleanly on divide-by-zero instead of returning undefined bits.
 
@@ -190,11 +313,11 @@ Unlike =add= and =sub=, neither =mult= nor =div= raises an integer overflow exce
 
 ** Shift-as-multiply and arithmetic right shift
 
-Shifting left by =k= bits (=sll $d, $s, k=) multiplies by =2^k= modulo =2^32= in one cycle. Logical right shift (=srl=) divides an unsigned integer by =2^k=. Arithmetic right shift (=sra=) replicates the sign bit into the upper positions, which divides a signed two's complement integer by =2^k= *floored toward negative infinity*, not truncated toward zero.
+Shifting left by =k= bits (=sll $d, $s, k=) multiplies by $2^k$ modulo $2^32$ in one cycle. Logical right shift (=srl=) divides an unsigned integer by $2^k$. Arithmetic right shift (=sra=) replicates the sign bit into the upper positions, which divides a signed two's complement integer by $2^k$ *floored toward negative infinity*, not truncated toward zero.
 
 - In 8-bit two's complement, =-7= is =11111001=.
-- ~sra~ by 1 produces ~11111100 = -4~, whereas C's ~-7 / 2~ and MIPS =div= produce =-3=.
-- For non-negative integers, =sra= and =div= by =2^k= agree; for negative odd integers, =sra= is off by =-1=.
+- ~sra~ by 1 produces $11111100 = -4$, whereas C's $-7 / 2$ and MIPS =div= produce =-3=.
+- For non-negative integers, =sra= and =div= by $2^k$ agree; for negative odd integers, =sra= is off by =-1=.
 
 #+NAME: mips-mult-div
 #+BEGIN_SRC mips
@@ -259,7 +382,7 @@ main:
 : HI=2 LO=1410065408
 : Q=26 R=4
 
-Check the 64-bit product: ~100000 * 100000 = 10,000,000,000 = 2 * 2^32 + 1,410,065,408~. Check the division: ~26 * 7 + 4 = 186~.
+Check the 64-bit product: ~100000 * 100000 = 10,000,000,000 = 2 * 2^32 + 1,410,065,408~. Check the division: $26 times 7 + 4 = 186$.
 
 * Fixed-point vs floating-point
 
@@ -269,29 +392,141 @@ A fixed-point binary number locks the binary point at one permanent position. Bi
 - Fractional part: ~0.1101_2 = 1/2 + 1/4 + 1/16 = 0.5 + 0.25 + 0.0625 = 0.8125~.
 - Combined value: =38.8125=.
 
-Fixed-point cannot span both atomic scales (=10^-10=) and astronomical scales (=10^20=) in 32 bits without losing either range or precision. Floating-point lets the binary point slide by representing values in normalized base-2 scientific notation: ~(-1)^S * 1.F * 2^e~. Because every nonzero binary number shifts until its single leading bit is =1=, IEEE 754 omits that leading =1= from memory (the implicit hidden bit), giving 24 bits of significand precision from 23 stored fraction bits in single precision and 53 bits from 52 in double precision.
+Fixed-point cannot span both atomic scales ($10^(-10)$) and astronomical scales ($10^20$) in 32 bits without losing either range or precision. Floating-point lets the binary point slide by representing values in normalized base-2 scientific notation: $(-1)^S times 1.F times 2^e$. Because every nonzero binary number shifts until its single leading bit is =1=, IEEE 754 omits that leading =1= from memory (the implicit hidden bit), giving 24 bits of significand precision from 23 stored fraction bits in single precision and 53 bits from 52 in double precision.
 
 * IEEE 754 bit layouts, special values, and ULP
 
+#+NAME: fig-ieee754-layout
+#+CAPTION: 32-bit IEEE 754 single-precision bit layout with worked example -0.75 = 0xBF400000.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#stack(
+  dir: ttb,
+  spacing: 9pt,
+
+  // Bit index labels
+  grid(
+    columns: (42pt, 120pt, 225pt),
+    column-gutter: 3pt,
+    align: center,
+    text(fill: luma(130), size: 8pt)[bit 31],
+    text(fill: luma(130), size: 8pt)[bits 30..23],
+    text(fill: luma(130), size: 8pt)[bits 22..0],
+  ),
+
+  // Field boxes
+  grid(
+    columns: (42pt, 120pt, 225pt),
+    column-gutter: 3pt,
+    rect(width: 42pt, height: 32pt, fill: rgb("#FDF3F0"), stroke: 1pt + rgb("#C2553F"), radius: 3pt, align(center + horizon)[
+      #text(fill: rgb("#C2553F"))[*Sign*] \ 1 bit
+    ]),
+    rect(width: 120pt, height: 32pt, fill: rgb("#FAF6F2"), stroke: 1pt + rgb("#8A5A44"), radius: 3pt, align(center + horizon)[
+      #text(fill: rgb("#8A5A44"))[*Exponent*] \ 8 bits (bias 127)
+    ]),
+    rect(width: 225pt, height: 32pt, fill: rgb("#E6F4F1"), stroke: 1pt + rgb("#1A9988"), radius: 3pt, align(center + horizon)[
+      #text(fill: rgb("#1A9988"))[*Fraction (Mantissa)*] \ 23 bits (implicit leading `1`)
+    ]),
+  ),
+
+  // Example header
+  text(fill: rgb("#1A9988"))[*Example:* $-0.75 = -1.5 times 2^(-1) ->$ `0xBF400000`],
+
+  // Concrete bit values
+  grid(
+    columns: (42pt, 120pt, 225pt),
+    column-gutter: 3pt,
+    rect(width: 42pt, height: 28pt, fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), radius: 3pt, align(center + horizon)[
+      #text(font: "DejaVu Sans Mono", weight: "bold")[1] \ #text(size: 8pt, fill: luma(130))[neg]
+    ]),
+    rect(width: 120pt, height: 28pt, fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), radius: 3pt, align(center + horizon)[
+      #text(font: "DejaVu Sans Mono", weight: "bold")[0111 1110] \ #text(size: 8pt, fill: luma(130))[$126 = 127 - 1$ (`0x7E`)]
+    ]),
+    rect(width: 225pt, height: 28pt, fill: rgb("#F2F8F6"), stroke: 0.8pt + rgb("#1A9988"), radius: 3pt, align(center + horizon)[
+      #text(font: "DejaVu Sans Mono", weight: "bold")[100 0000 0000 0000 0000 0000] \ #text(size: 8pt, fill: luma(130))[fraction $= 0.5 -> 1.F = 1.5$]
+    ]),
+  ),
+
+  // Hex nibbles
+  rect(
+    width: 393pt,
+    fill: rgb("#F2F8F6"),
+    stroke: 0.6pt + luma(130),
+    radius: 3pt,
+    inset: 5pt,
+    align(center)[
+      Nibble grouping: `1011 1111 0100 0000 0000 0000 0000 0000` $=>$ #text(font: "DejaVu Sans Mono", weight: "bold")[0xBF400000]
+    ],
+  ),
+)
+#+END_SRC
+
+#+NAME: fig-ieee754-special-values
+#+CAPTION: IEEE 754 single-precision encoding categories by Exponent (E) and Fraction (F).
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#table(
+  columns: (78pt, 62pt, 84pt, 168pt),
+  inset: 6pt,
+  align: (center + horizon, center + horizon, left + horizon, left + horizon),
+  stroke: 0.6pt + luma(130),
+  fill: (x, y) => {
+    if y == 0 { rgb("#1A9988") }
+    else if y == 3 { rgb("#E6F4F1") }
+    else if y == 4 or y == 5 { rgb("#FDF3F0") }
+    else { rgb("#FAF6F2") }
+  },
+  table.header(
+    text(fill: white)[*Exponent ($E$)*],
+    text(fill: white)[*Fraction ($F$)*],
+    text(fill: white)[*Category*],
+    text(fill: white)[*Value / Meaning*],
+  ),
+  [`0` (`0x00`)], [`0`], [*Zero*], [$plus.minus 0.0$ (signed zero)],
+  [`0` (`0x00`)], [$!= 0$], [*Denormalized*], [$(-1)^s times 0.F times 2^(-126)$ (gradual underflow)],
+  [`1..254`], [any], [*Normalized*], [$(-1)^s times 1.F times 2^(E - 127)$],
+  [`255` (`0xFF`)], [`0`], [*Infinity*], [$plus.minus infinity$ (overflow / divide by 0)],
+  [`255` (`0xFF`)], [$!= 0$], [*NaN*], [Not a Number (e.g., $0 / 0$, $infinity - infinity$)],
+)
+#+END_SRC
+
 ** Single and double precision formats
 
-IEEE 754 defines two primary binary formats. Single precision (=float= in C) packs 32 bits with exponent bias =127=. Double precision (=double= in C) packs 64 bits with exponent bias =1023=.
+IEEE 754 defines two primary binary formats. Single precision (=float= in C) packs 32 bits with exponent bias =127=. Double precision (=double= in C) packs 64 bits with exponent bias =1023=. Every normal value decodes as:
 
-#+NAME: ieee754-layout
-#+BEGIN_SRC diagram
-  Single Precision (32 bits, bias = 127):
-  31  30          23 22                                                   0
-  +---+------------+------------------------------------------------------+
-  | S |  Exponent  |                 Fraction (23 bits)                   |
-  +---+------------+------------------------------------------------------+
-    1       8                                 23
+$$ (-1)^S times (1 + F) times 2^(E - "bias") $$
 
-  Double Precision (64 bits, bias = 1023):
-  63  62            52 51                                                 0
-  +---+--------------+----------------------------------------------------+
-  | S |   Exponent   |                 Fraction (52 bits)                 |
-  +---+--------------+----------------------------------------------------+
-    1        11                                52
+#+CAPTION: IEEE 754 single-precision (32-bit, bias 127) and double-precision (64-bit, bias 1023) bit layouts
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 9pt)
+#let strip(title, s_bit, e_bits, f_bits, e_w, f_w) = block(spacing: 5pt)[
+  #text(weight: "bold", size: 9pt)[#title]
+  #v(2pt)
+  #grid(
+    columns: (56pt, e_w, f_w),
+    column-gutter: 2pt,
+    box(width: 100%, inset: 5pt, radius: 2pt, fill: rgb("#FDF3F0"), stroke: 0.9pt + rgb("#C2553F"))[
+      #align(center)[*S* #linebreak() #text(size: 8pt)[#s_bit]]
+    ],
+    box(width: 100%, inset: 5pt, radius: 2pt, fill: rgb("#E6F4F1"), stroke: 0.9pt + rgb("#1A9988"))[
+      #align(center)[*Exponent* #linebreak() #text(size: 8pt)[#e_bits]]
+    ],
+    box(width: 100%, inset: 5pt, radius: 2pt, fill: rgb("#FAF6F2"), stroke: 0.9pt + rgb("#8A5A44"))[
+      #align(center)[*Fraction (Significand)* #linebreak() #text(size: 8pt)[#f_bits]]
+    ],
+  )
+]
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  strip([Single Precision (32 bits, bias = 127)], [bit 31 (1b)], [bits 30..23 (8b)], [bits 22..0 (23b)], 104pt, 236pt),
+  strip([Double Precision (64 bits, bias = 1023)], [bit 63 (1b)], [bits 62..52 (11b)], [bits 51..0 (52b)], 116pt, 224pt),
+)
 #+END_SRC
 
 | Property | Single (=float=) | Double (=double=) |
@@ -300,40 +535,40 @@ IEEE 754 defines two primary binary formats. Single precision (=float= in C) pac
 | Sign / Exp / Frac | 1 / 8 / 23 | 1 / 11 / 52 |
 | Bias | 127 | 1023 |
 | Normal exponent | -126 to +127 | -1022 to +1023 |
-| Smallest normal | ~2^-126~ (~1.18e-38~) | ~2^-1022~ (~2.23e-308~) |
-| Smallest subnormal | ~2^-149~ (~1.40e-45~) | ~2^-1074~ (~4.94e-324~) |
-| Largest finite | ~(2 - 2^-23) * 2^127~ | ~(2 - 2^-52) * 2^1023~ |
+| Smallest normal | $2^(-126)$ (~1.18e-38~) | $2^(-1022)$ (~2.23e-308~) |
+| Smallest subnormal | $2^(-149)$ (~1.40e-45~) | $2^(-1074)$ (~4.94e-324~) |
+| Largest finite | $(2 - 2^(-23)) times 2^127$ | $(2 - 2^(-52)) times 2^1023$ |
 
 ** Why biased exponent notation
 
-Storing ~E = e + bias~ turns every exponent into an unsigned integer from =0= to =255= (single) or =0= to =2047= (double). Placing the sign bit first, then the biased exponent, then the fraction gives two hardware wins:
+Storing $E = e + "bias"$ turns every exponent into an unsigned integer from =0= to =255= (single) or =0= to =2047= (double). Placing the sign bit first, then the biased exponent, then the fraction gives two hardware wins:
 
 - Comparing two non-negative IEEE 754 floats gives the exact same ordering as comparing their raw 32-bit bit patterns as unsigned integers.
 - The all-zero bit pattern (=0x00000000=) directly encodes =+0.0=, so zero-initialized memory is a valid floating-point zero.
 
 ** Special values and subnormals
 
-The extreme exponent values ~E = 0~ and ~E = 255~ (or ~2047~ in double) are reserved for special categories; normal numbers occupy ~1 <= E <= 254~.
+The extreme exponent values $E = 0$ and $E = 255$ (or ~2047~ in double) are reserved for special categories; normal numbers occupy $1 <= E <= 254$.
 
 | Exponent =E= | Fraction =F= | Category | Single-precision value |
 |--------------+--------------+-----------+-----------------------------------------------|
 | =0= | =0= | zero | =+0.0= (=0x00000000=) or =-0.0= (=0x80000000=) |
-| =0= | ~!= 0~ | subnormal | ~(-1)^S * 0.F * 2^-126~ |
-| =1..254= | any | normal | ~(-1)^S * 1.F * 2^(E - 127)~ |
+| =0= | ~!= 0~ | subnormal | $(-1)^S times 0.F times 2^(-126)$ |
+| =1..254= | any | normal | $(-1)^S times 1.F times 2^(E - 127)$ |
 | =255= | =0= | infinity | =+Inf= (=0x7F800000=) or =-Inf= (=0xFF800000=) |
 | =255= | ~!= 0~ | NaN | not a number (e.g. =0x7FC00000=) |
 
-Subnormal (denormal) numbers drop the hidden leading =1= and pin the exponent to =-126= (not =-127=). That design provides *gradual underflow* between =2^-126= and =0= in uniform steps of =2^-149=, ensuring ~x - y == 0~ holds if and only if ~x == y~. Infinity arises from overflow or finite division by zero (~1.0 / 0.0 = +Inf~); =NaN= arises from indeterminate operations such as ~0.0 / 0.0~, ~Inf - Inf~, or ~sqrt(-1.0)~, and any comparison with =NaN= (even ~NaN == NaN~) evaluates to false.
+Subnormal (denormal) numbers drop the hidden leading =1= and pin the exponent to =-126= (not =-127=). That design provides *gradual underflow* between $2^(-126)$ and =0= in uniform steps of $2^(-149)$, ensuring ~x - y == 0~ holds if and only if ~x == y~. Infinity arises from overflow or finite division by zero (~1.0 / 0.0 = +Inf~); =NaN= arises from indeterminate operations such as $0.0 / 0.0$, ~Inf - Inf~, or ~sqrt(-1.0)~, and any comparison with =NaN= (even ~NaN == NaN~) evaluates to false.
 
 ** ULP spacing and non-associativity
 
-One *ULP* (Unit in the Last Place) is the gap between two adjacent representable floats at a given exponent. For a normal single-precision number with unbiased exponent =e=, bit 0 of the fraction carries weight ~ULP(x) = 2^(e - 23)~ (and ~2^(e - 52)~ in double precision). Because =ULP= scales with =2^e=, spacing doubles at every power of 2:
+One *ULP* (Unit in the Last Place) is the gap between two adjacent representable floats at a given exponent. For a normal single-precision number with unbiased exponent =e=, bit 0 of the fraction carries weight $"ULP"(x) = 2^(e - 23)$ (and $2^(e - 52)$ in double precision). Because =ULP= scales with $2^e$, spacing doubles at every power of 2:
 
-- Near =1.0= (~e = 0~), ~ULP = 2^-23~ (about ~1.19e-7~).
-- At ~2^23 = 8,388,608~ (~e = 23~), ~ULP = 1.0~, so every integer is still exact.
-- At ~2^24 = 16,777,216~ (~e = 24~), ~ULP = 2.0~, so adding =1.0f= rounds back to =16777216.0f= under round-to-nearest-even.
+- Near =1.0= ($e = 0$), $"ULP" = 2^(-23)$ (about ~1.19e-7~).
+- At ~2^23 = 8,388,608~ ($e = 23$), $"ULP" = 1.0$, so every integer is still exact.
+- At ~2^24 = 16,777,216~ ($e = 24$), $"ULP" = 2.0$, so adding =1.0f= rounds back to =16777216.0f= under round-to-nearest-even.
 
-Because each floating-point operation rounds to the nearest representable value, *floating-point addition is not associative*: ~(a + b) + c~ can differ drastically from ~a + (b + c)~. Take ~a = -1e30f~, ~b = 1e30f~, ~c = 1.0f~. Computing ~(a + b) + c~ cancels ~-1e30f + 1e30f~ to =0.0f= and then adds =1.0f= to return =1.0f=. Computing ~a + (b + c)~ first aligns =1.0f= against =1e30f=; =1.0f= shifts completely off the 24-bit significand, so ~b + c~ rounds back to =1e30f=, and adding ~-1e30f~ produces =0.0f=.
+Because each floating-point operation rounds to the nearest representable value, *floating-point addition is not associative*: $(a + b) + c$ can differ drastically from $a + (b + c)$. Take $a = -1"e30f"$, $b = 1"e30f"$, $c = 1.0f$. Computing $(a + b) + c$ cancels $-1"e30f" + 1"e30f"$ to =0.0f= and then adds =1.0f= to return =1.0f=. Computing $a + (b + c)$ first aligns =1.0f= against =1e30f=; =1.0f= shifts completely off the 24-bit significand, so $b + c$ rounds back to =1e30f=, and adding ~-1e30f~ produces =0.0f=.
 
 #+NAME: fp-ulp-assoc
 #+BEGIN_SRC c
@@ -366,19 +601,19 @@ int main(void) {
 
 Follow five steps for any nonzero finite decimal value:
 
-- Set ~S = 0~ if positive or ~S = 1~ if negative, then convert the magnitude.
+- Set $S = 0$ if positive or $S = 1$ if negative, then convert the magnitude.
 - Convert the integer part by repeated division by 2 and the fractional part by repeated multiplication by 2.
 - Shift the binary point to normalized form ~1.xxx * 2^e~.
-- Compute the 8-bit biased exponent ~E = e + 127~ (or ~e + 1023~ for 11-bit double precision).
+- Compute the 8-bit biased exponent $E = e + 127$ (or $e + 1023$ for 11-bit double precision).
 - Pack =S= (1 bit), =E= (8 bits), and the 23 bits after the binary point (applying round-to-nearest-even if extra bits remain), then group into 8 hex digits.
 
-Worked example for =-29.2= (L4 rounding): integer ~29 = 11101_2~, and repeatedly multiplying =0.2= by 2 gives the repeating fraction =0.00110011..._2=. Normalizing ~11101.00110011..._2~ produces ~1.11010011001100110011001|10011..._2 * 2^4~, with ~S = 1~ and ~E = 127 + 4 = 131 = 10000011_2~. Truncating at 23 fraction bits gives =0xC1E99999=. Because the discarded tail =.10011..._2= exceeds half an ULP, round-to-nearest-even increments the LSB to produce =0xC1E9999A=.
+Worked example for =-29.2= (L4 rounding): integer ~29 = 11101_2~, and repeatedly multiplying =0.2= by 2 gives the repeating fraction =0.00110011..._2=. Normalizing ~11101.00110011..._2~ produces ~1.11010011001100110011001|10011..._2 * 2^4~, with $S = 1$ and ~E = 127 + 4 = 131 = 10000011_2~. Truncating at 23 fraction bits gives =0xC1E99999=. Because the discarded tail =.10011..._2= exceeds half an ULP, round-to-nearest-even increments the LSB to produce =0xC1E9999A=.
 
-For double precision, apply the same normalized significand with bias =1023=. For example, =-99.25= (~-1.10001101_2 * 2^6~) has ~S = 1~, ~E = 1023 + 6 = 1029 = 10000000101_2~, and ~F = 1000110100...0_2~, giving =0xC058D00000000000=.
+For double precision, apply the same normalized significand with bias =1023=. For example, =-99.25= (~-1.10001101_2 * 2^6~) has $S = 1$, ~E = 1023 + 6 = 1029 = 10000000101_2~, and ~F = 1000110100...0_2~, giving =0xC058D00000000000=.
 
 ** HW1 Q6 and Q7 complete worked table
 
-To decode 8 hex digits back to decimal, expand each hex nibble into 4 bits, split 1 / 8 / 23 into =S=, =E=, and =F=, check the special-value table, and evaluate ~(-1)^S * 1.F * 2^(E - 127)~ (or ~0.F * 2^-126~ when ~E = 0~).
+To decode 8 hex digits back to decimal, expand each hex nibble into 4 bits, split 1 / 8 / 23 into =S=, =E=, and =F=, check the special-value table, and evaluate $(-1)^S times 1.F times 2^(E - 127)$ (or $0.F times 2^(-126)$ when $E = 0$).
 
 | Source | Input | =S= | =E= (=e=) | Normalized binary | Exact result |
 |--------+--------------+-----+-----------+-----------------------------------+----------------|
@@ -390,11 +625,11 @@ To decode 8 hex digits back to decimal, expand each hex nibble into 4 bits, spli
 | HW1 Q7 | =0x42470000= | 0 | 132 (+5) | ~1.1000111_2 * 2^5~ | =49.75= |
 | HW1 Q7 | =0xC080CCCC= | 1 | 129 (+2) | ~1.00000001100110011001100_2 * 2^2~ | =-4.0249996= |
 | T5 | =0xC0D00000= | 1 | 129 (+2) | ~1.101_2 * 2^2~ | =-6.5= |
-| T5 | =0x00400000= | 0 | 0 (-126) | ~0.1_2 * 2^-126~ (subnormal) | =2^-127= |
+| T5 | =0x00400000= | 0 | 0 (-126) | ~0.1_2 * 2^-126~ (subnormal) | $2^(-127)$ |
 
 Verified errata note for HW1 Q7:
 
-- =0x42470000= has fraction ~1000111_2~, so ~1.1000111_2 * 2^5 = 110001.11_2 = 49.75~; the exact IEEE 754 single encoding for =49.5= (~110001.10_2~) is =0x42460000= (bit 16 adds ~2^-7 * 2^5 = 0.25~).
+- =0x42470000= has fraction ~1000111_2~, so ~1.1000111_2 * 2^5 = 110001.11_2 = 49.75~; the exact IEEE 754 single encoding for =49.5= (~110001.10_2~) is =0x42460000= (bit 16 adds $2^(-7) times 2^5 = 0.25$).
 - =0xC080CCCC= decodes exactly to =-4.0249996185302734375=, which rounds to =-4.025= at three decimal places (its repeating nibble =C= approximates =0.025= in binary).
 
 #+NAME: ieee754-bits
@@ -441,30 +676,57 @@ Unlike integer addition, floating-point addition cannot feed raw bit patterns di
 
 - *Step 1 (Align exponents):* Compare ~E_a~ and ~E_b~ with a small exponent subtractor, select the larger exponent, and shift the significand of the smaller operand right by ~|E_a - E_b|~ bits so both binary points match.
 - *Step 2 (Add significands):* Add or subtract the two 24-bit significands (with their hidden leading =1= bits restored) in the Big ALU according to the operand signs.
-- *Step 3 (Normalize and check range):* Shift the sum right by 1 and increment the exponent if a carry produced ~1x.xxx~, or shift left and decrement the exponent if cancellation produced ~0.001...~. Check for exponent overflow (~E >= 255~) or underflow (~E <= 0~).
-- *Step 4 (Round):* Round the normalized significand back to 24 bits using the *guard* (=G=), *round* (=R=), and *sticky* (=S=) bits. If rounding overflows the significand (for example ~1.111...1 + 1 ULP = 10.000...0~), loop back to Step 3 to shift right by 1 and increment the exponent.
+- *Step 3 (Normalize and check range):* Shift the sum right by 1 and increment the exponent if a carry produced ~1x.xxx~, or shift left and decrement the exponent if cancellation produced ~0.001...~. Check for exponent overflow ($E >= 255$) or underflow ($E <= 0$).
+- *Step 4 (Round):* Round the normalized significand back to 24 bits using the *guard* (=G=), *round* (=R=), and *sticky* (=S=) bits. If rounding overflows the significand (for example $1.111...1 + 1 "ULP" = 10.000...0$), loop back to Step 3 to shift right by 1 and increment the exponent.
 
-#+NAME: fp-add-datapath
-#+BEGIN_SRC diagram
-   Exp A     Exp B          Signif A    Signif B
-     |         |               |           |
-     v         v               v           v
-  +---------------+         +-----------------+
-  | Small ALU (-) |-------->| Shift right mux | (align smaller)
-  +-------+-------+         +--------+--------+
-          | larger E                 | aligned significands
-          v                          v
-  +---------------+         +-----------------+
-  |  Exp adjust   |<--------|   Big ALU (+/-) |
-  |  (+/- shift)  |         +--------+--------+
-  +-------+-------+                  |
-          |                          v
-          |                 +-----------------+
-          +---------------->| Normalize+Round |--> Result (S, E, F)
-                            +-----------------+
+#+CAPTION: Four-step IEEE 754 floating-point addition datapath with exponent alignment, Big ALU, normalization, and rounding feedback.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8": diagram, node, edge, shapes
+
+#let c-teal = rgb("#1A9988")
+#let c-teal-soft = rgb("#E6F4F1")
+#let c-teal-pale = rgb("#F2F8F6")
+#let c-brown = rgb("#8A5A44")
+#let c-brown-soft = rgb("#FAF6F2")
+#let c-coral = rgb("#C2553F")
+#let c-coral-soft = rgb("#FDF3F0")
+#let c-gray = luma(140)
+#let c-gray-fill = luma(245)
+
+#set text(size: 8.5pt, fill: luma(35))
+
+#diagram(
+  spacing: (15.5mm, 9.5mm),
+  edge-stroke: 1pt + c-gray,
+  edge-corner-radius: 5pt,
+
+  node((0, 0), align(center)[*Exp A, Exp B* #linebreak() #text(size: 8pt, fill: luma(85))[8-bit biased exponents]], name: <exp-in>, shape: rect, corner-radius: 4pt, fill: c-teal-soft, stroke: 1.1pt + c-teal, inset: 6pt, width: 38mm),
+  node((1.6, 0), align(center)[*Frac A, Frac B* #linebreak() #text(size: 8pt, fill: luma(85))[24-bit significands (`1.F`)]], name: <frac-in>, shape: rect, corner-radius: 4pt, fill: c-teal-soft, stroke: 1.1pt + c-teal, inset: 6pt, width: 44mm),
+  node((0, 1), align(center)[*1. Small ALU ($-$)* #linebreak() #text(size: 8pt, fill: c-brown)[$d = E_A - E_B$]], name: <small-alu>, shape: shapes.hexagon, fill: c-brown-soft, stroke: 1.1pt + c-brown, inset: 7pt),
+  node((1.6, 1), align(center)[*2. Shift Right Mux* #linebreak() #text(size: 8pt, fill: c-teal)[Align smaller significand (`>> |d|`)]], name: <align>, shape: rect, corner-radius: 4pt, fill: c-teal-pale, stroke: 1.1pt + c-teal, inset: 6pt, width: 48mm),
+  node((0, 2), align(center)[*Select Larger Exp* #linebreak() #text(size: 8pt, fill: luma(85))[$max(E_A, E_B)$]], name: <exp-sel>, shape: rect, corner-radius: 4pt, fill: c-gray-fill, stroke: 1pt + c-gray, inset: 6pt, width: 38mm),
+  node((1.6, 2), align(center)[*3. Big ALU ($plus.minus$)* #linebreak() #text(size: 8pt, fill: c-brown)[Add / Sub aligned significands]], name: <big-alu>, shape: shapes.hexagon, fill: c-brown-soft, stroke: 1.1pt + c-brown, inset: 7pt),
+  node((0, 3), align(center)[*Exp Adjust* #linebreak() #text(size: 8pt, fill: c-coral)[Inc / Dec on shift or carry]], name: <exp-adj>, shape: rect, corner-radius: 4pt, fill: c-coral-soft, stroke: 1.1pt + c-coral, inset: 6pt, width: 38mm),
+  node((1.6, 3), align(center)[*4. Normalize + Round* #linebreak() #text(size: 8pt, fill: c-coral)[Shift L/R + Round (G / R / S)]], name: <norm>, shape: rect, corner-radius: 4pt, fill: c-coral-soft, stroke: 1.1pt + c-coral, inset: 6pt, width: 48mm),
+  node((0.8, 4.1), align(center)[*Result (S, E, F)* #linebreak() #text(size: 8pt, fill: c-teal)[Normalized IEEE 754 Sum]], name: <res>, shape: shapes.pill, fill: c-teal-soft, stroke: 1.3pt + c-teal, inset: 11pt),
+
+  edge(<exp-in>, <small-alu>, "-|>", stroke: 1.1pt + c-teal),
+  edge(<exp-in>, (-1.0, 0), (-1.0, 2), <exp-sel>, "-|>", stroke: 1pt + c-gray, label: text(size: 8pt, fill: luma(80))[Mux inputs], label-side: left, label-sep: 1.5pt),
+  edge(<small-alu>, <exp-sel>, "-|>", stroke: (paint: c-coral, thickness: 1pt, dash: "dashed"), label: text(size: 8pt, fill: c-coral)[Sign of $d$], label-side: right),
+  edge(<small-alu>, <align>, "-|>", stroke: 1.1pt + c-coral, label: text(size: 8pt, fill: c-coral)[Shift $|d|$], label-side: left),
+  edge(<exp-sel>, <exp-adj>, "-|>", stroke: 1.1pt + c-teal),
+  edge(<frac-in>, <align>, "-|>", stroke: 1.1pt + c-teal),
+  edge(<align>, <big-alu>, "-|>", stroke: 1.1pt + c-teal),
+  edge(<big-alu>, <norm>, "-|>", stroke: 1.1pt + c-teal),
+  edge(<norm>, <exp-adj>, "-|>", stroke: 1.1pt + c-coral, label: text(size: 8pt, fill: c-coral)[Shift / carry], label-side: right),
+  edge(<norm>, (2.5, 3.22), (2.5, 2.78), <norm>, "-|>", stroke: 1.1pt + c-coral, label: text(size: 8pt, fill: c-coral)[Round overflow #linebreak() (re-norm)], label-side: right),
+  edge(<exp-adj>, (0, 4.1), <res>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[Final E], label-pos: (1, 50%), label-side: right, label-sep: 9pt),
+  edge(<norm>, (1.6, 4.1), <res>, "-|>", stroke: 1.1pt + c-teal, label: text(size: 8pt)[Final S, F], label-pos: (1, 50%), label-side: left, label-sep: 9pt),
+)
 #+END_SRC
 
-Worked example (P&H 3.5): add ~0.5 + (-0.4375)~ in binary floating point. First write both operands in normalized binary scientific notation: ~0.5 = 1.000_2 * 2^-1~ and ~-0.4375 = -1.110_2 * 2^-2~.
+Worked example (P&H 3.5): add $0.5 + (-0.4375)$ in binary floating point. First write both operands in normalized binary scientific notation: ~0.5 = 1.000_2 * 2^-1~ and ~-0.4375 = -1.110_2 * 2^-2~.
 
 | Step | Operation | Value |
 |------+---------------------------------------+----------------------------------------------|
@@ -482,30 +744,57 @@ Characters are stored as integer code points in memory. *ASCII* uses 7 bits (sto
 
 * Drill
 
-- Trace the refined 4-bit unsigned multiplier on ~5 * 3 = 15~ (=0101 * 0011=). What is the 8-bit Product register after iteration 2?
-- For =-17 / 5= in MIPS =div=, what values land in =LO= and =HI=?
+- Trace the refined 4-bit unsigned multiplier on $5 times 3 = 15$ ($0101 times 0011$). What is the 8-bit Product register after iteration 2?
+- For $-17 / 5$ in MIPS =div=, what values land in =LO= and =HI=?
 - Encode =-13.75= as an IEEE 754 single-precision hex word.
 - Decode IEEE 754 single =0x40A80000=.
 - Classify =0x7F800000=, =0xFF800001=, and =0x00000001= in IEEE 754 single precision.
-- What is ~ULP(x)~ for single-precision ~x = 12.0~?
+- What is ~ULP(x)~ for single-precision $x = 12.0$?
 
 #+BEGIN_SOLUTION
 - *Q1:* init =0000_0011=; iter 1 (~LSB=1~) add =0101= -> =0101_0011=, shift -> =0010_1001=; iter 2 (~LSB=1~) add =0101= -> =0111_1001=, shift -> =0011_1100=.
-- *Q2:* ~LO = -3~ (quotient truncated toward zero) and ~HI = -2~ (remainder matches dividend sign, checking ~-3 * 5 + (-2) = -17~).
-- *Q3:* ~13.75 = 1101.11_2 = 1.10111_2 * 2^3~, ~S = 1~, ~E = 127 + 3 = 130 = 10000010_2~, ~F = 1011100...0_2~ -> =0xC15C0000=.
-- *Q4:* ~S = 0~, ~E = 129 (e = +2)~, ~F = 0101_2 = 0.3125~ -> ~1.3125 * 4 = 5.25~.
-- *Q5:* =+Inf= (~E=255, F=0~), =NaN= (~E=255, F!=0~), and smallest positive subnormal ~2^-149~ (~E=0, F=1~).
-- *Q6:* ~12.0 = 1.5 * 2^3~ (~e = 3~), so ~ULP(12.0) = 2^(3 - 23) = 2^-20~.
+- *Q2:* ~LO = -3~ (quotient truncated toward zero) and ~HI = -2~ (remainder matches dividend sign, checking $-3 times 5 + (-2) = -17$).
+- *Q3:* ~13.75 = 1101.11_2 = 1.10111_2 * 2^3~, $S = 1$, ~E = 127 + 3 = 130 = 10000010_2~, ~F = 1011100...0_2~ -> =0xC15C0000=.
+- *Q4:* $S = 0$, $E = 129 (e = +2)$, ~F = 0101_2 = 0.3125~ -> $1.3125 times 4 = 5.25$.
+- *Q5:* =+Inf= (~E=255, F=0~), =NaN= (~E=255, F!=0~), and smallest positive subnormal $2^(-149)$ (~E=0, F=1~).
+- *Q6:* $12.0 = 1.5 times 2^3$ ($e = 3$), so $"ULP"(12.0) = 2^(3 - 23) = 2^(-20)$.
 #+END_SOLUTION
+
+#+NAME: ex-ieee754-bits
+#+EXERCISE: Inspect IEEE 754 hex pattern of -0.75f
+#+CHECK: 0xbf400000
+#+BEGIN_SRC c
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+
+int main(void) {
+  float x = -0.75f;
+  uint32_t bits = 0;
+  memcpy(&bits, &x, sizeof(bits));
+  printf("0x%08x\n", bits);
+  return 0;
+}
+#+END_SRC
+#+RESULTS:
+: 0xbf400000
+
+#+BEGIN_HINT
+Write $-0.75$ in normalized binary scientific notation: $-0.75 = -1.5 times 2^(-1)$.
+- *Sign bit:* negative $->$ =1=.
+- *Biased exponent:* $127 + (-1) = 126 =$ =0x7E= = =01111110=.
+- *Fraction:* $1.5 = 1.1_2$, so drop the implicit leading 1 to get =100...0= (23 bits).
+- *Pack into hex:* =1 01111110 1000...0= groups into =1011 1111 0100 0000 ...= $->$ =0xBF400000=.
+#+END_HINT
 
 * Common traps
 
 - *Swapping =HI= and =LO= after =div=:* =LO= holds the quotient and =HI= holds the remainder, never the reverse.
-- *Assuming =sra= equals signed division by =2^k=:* =sra= floors toward negative infinity (~-7 >> 1 = -4~), while MIPS =div= and C truncate toward zero (~-7 / 2 = -3~).
+- *Assuming =sra= equals signed division by $2^k$:* =sra= floors toward negative infinity (~-7 >> 1 = -4~), while MIPS =div= and C truncate toward zero ($-7 / 2 = -3$).
 - *Using bias =128= or forgetting the hidden bit:* IEEE 754 single bias is =127= (double is =1023=), and normal numbers carry an implicit leading =1.= not stored in =F=.
-- *Decoding subnormals with exponent =-127=:* when ~E = 0~ and ~F != 0~, the formula is ~(-1)^S * 0.F * 2^-126~, not =2^-127=.
+- *Decoding subnormals with exponent =-127=:* when $E = 0$ and ~F != 0~, the formula is $(-1)^S times 0.F times 2^(-126)$, not $2^(-127)$.
 - *Truncating repeating fractions instead of rounding:* =-29.2= rounds up to =0xC1E9999A=, not =0xC1E99999=.
-- *Assuming floating-point addition is associative:* ~(a + b) + c~ and ~a + (b + c)~ diverge whenever large operands absorb a small addend during exponent alignment.
+- *Assuming floating-point addition is associative:* $(a + b) + c$ and $a + (b + c)$ diverge whenever large operands absorb a small addend during exponent alignment.
 
 * Sources
 

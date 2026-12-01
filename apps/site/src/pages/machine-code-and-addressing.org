@@ -3,28 +3,55 @@
 
 Every MIPS32 instruction occupies one 32-bit word aligned on a 4-byte boundary. Fixed width keeps instruction fetch regular: hardware reads 4 bytes at =PC=, advances =PC= to =PC + 4=, and slices fixed bit fields without variable-length decoding. This guide covers the three bit formats, hand encoding and decoding, the complete HW1 Q2 running-address walkthrough, a reverse disassembly clinic, immediate extension and 32-bit constant synthesis, all five addressing modes with boundary edge cases, pseudo-instruction expansion, and the build pipeline.
 
+* What actually matters
+
+- *Every MIPS instruction is a fixed 32-bit word in one of three regular formats.* Keeping =op=, =rs=, and =rt= at identical bit positions across R-, I-, and J-type encodings simplifies instruction decoding in [[single-cycle-datapath-and-control]] and [[multicycle-and-pipelining]].
+- *Branches and jumps gain $4 times$ range by exploiting word alignment.* Because every instruction address is a multiple of 4 (see [[memory-alignment-and-endianness]]), MIPS drops the trailing =00= bits, giving PC-relative branches a $plus.minus 2^15$ word ($plus.minus 128$ KiB) window around =PC + 4= and pseudodirect jumps a 256 MiB region.
+- *Extension rules and the =PC + 4= base cause most hand-assembly errors.* Logical immediates (=andi=, =ori=) zero-extend while arithmetic and branch immediates (=addi=, =lw=, =beq=) sign-extend (as in [[number-systems-and-twos-complement]]), and branch offsets always count words from =PC + 4=, never from =PC=.
+
 * Three fixed-width instruction formats
 
 All three formats place the 6-bit =op= field in bits 31 down to 26. Hardware inspects =op= first: =0x00= selects R-type (where the 6-bit =funct= field in bits 5 down to 0 identifies the operation), =0x02= or =0x03= selects J-type, and any other opcode selects I-type.
 
-#+BEGIN_SRC diagram
-Bit:  31    26 25  21 20  16 15  11 10   6 5     0
-     +--------+------+------+------+------+-------+
-R:   |   op   |  rs  |  rt  |  rd  |shamt | funct |
-     +--------+------+------+------+------+-------+
-       6 bits   5 b    5 b    5 b    5 b    6 bits
+#+CAPTION: The three fixed-width 32-bit MIPS32 instruction formats (R-type, I-type, and J-type)
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#let field(label, bits, fill, stroke) = box(
+  width: 100%, inset: (x: 3pt, y: 5pt), radius: 2pt,
+  fill: fill, stroke: 0.85pt + stroke,
+)[#align(center)[#text(font: "DejaVu Sans Mono", weight: "bold")[#label] #linebreak() #text(size: 8pt, fill: luma(65))[#bits]]]
 
-Bit:  31    26 25  21 20  16 15                  0
-     +--------+------+------+---------------------+
-I:   |   op   |  rs  |  rt  |     immediate16     |
-     +--------+------+------+---------------------+
-       6 bits   5 b    5 b          16 bits
+#let row(tag, cols, ..cells) = grid(
+  columns: (18pt, ..cols),
+  column-gutter: 2pt,
+  align: horizon,
+  align(center)[#text(weight: "bold", size: 9.5pt)[#tag]],
+  ..cells,
+)
 
-Bit:  31    26 25                                0
-     +--------+-----------------------------------+
-J:   |   op   |             target26              |
-     +--------+-----------------------------------+
-       6 bits                26 bits
+#stack(
+  dir: ttb,
+  spacing: 6pt,
+  row([R], (66pt, 56pt, 56pt, 56pt, 56pt, 66pt),
+    field([op], [31..26 (6b)], rgb("#E6F4F1"), rgb("#1A9988")),
+    field([rs], [25..21 (5b)], rgb("#F2F8F6"), rgb("#1A9988")),
+    field([rt], [20..16 (5b)], rgb("#F2F8F6"), rgb("#1A9988")),
+    field([rd], [15..11 (5b)], rgb("#F2F8F6"), rgb("#1A9988")),
+    field([shamt], [10..6 (5b)], rgb("#FAF6F2"), rgb("#8A5A44")),
+    field([funct], [5..0 (6b)], rgb("#FAF6F2"), rgb("#8A5A44")),
+  ),
+  row([I], (66pt, 56pt, 56pt, 182pt),
+    field([op], [31..26 (6b)], rgb("#E6F4F1"), rgb("#1A9988")),
+    field([rs], [25..21 (5b)], rgb("#F2F8F6"), rgb("#1A9988")),
+    field([rt], [20..16 (5b)], rgb("#F2F8F6"), rgb("#1A9988")),
+    field([immediate16], [15..0 (16 bits)], rgb("#FDF3F0"), rgb("#C2553F")),
+  ),
+  row([J], (66pt, 298pt),
+    field([op], [31..26 (6b)], rgb("#E6F4F1"), rgb("#1A9988")),
+    field([target26], [25..0 (26 bits)], rgb("#FDF3F0"), rgb("#C2553F")),
+  ),
+)
 #+END_SRC
 
 | Format | Fields (MSB to LSB) | Bit widths | Typical instructions |
@@ -37,12 +64,55 @@ J:   |   op   |             target26              |
 
 Because every instruction is 4 bytes wide and word-aligned, instruction addresses always step by 4 and end in binary =00=:
 
-#+BEGIN_SRC diagram
-Address        Hex low nibble   Binary [3:0]   Instruction slot
-0x00400000     0                0000           Word 0 (4 bytes)
-0x00400004     4                0100           Word 1 (4 bytes)
-0x00400008     8                1000           Word 2 (4 bytes)
-0x0040000C     C                1100           Word 3 (4 bytes)
+#+CAPTION: J-type 32-bit target concatenation and why word-aligned instruction addresses always end in 0, 4, 8, or C.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#stack(
+  dir: ttb,
+  spacing: 10pt,
+  text(weight: "bold", fill: rgb("#1A9988"))[J-type 32-bit target concatenation (#text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[PC+4 = 0x00400004], #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[target26 = 0x0100003] → #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[0x0040000C])],
+  grid(
+    columns: (68pt, 360pt, 38pt),
+    rect(width: 100%, height: 44pt, fill: rgb("#E6F4F1"), stroke: 0.8pt + rgb("#1A9988"), inset: 4pt)[
+      #align(center + horizon)[
+        *4 bits*\
+        `(PC+4)[31:28]`\
+        #text(size: 8pt, fill: rgb("#1A9988"))[`0000`]
+      ]
+    ],
+    rect(width: 100%, height: 44pt, fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), inset: 4pt)[
+      #align(center + horizon)[
+        *26-bit #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[target] field shifted left by 2 (#text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[bits 27..2])*\
+        `00_0001_0000_0000_0000_0000_0011` (`0x0100003`)
+      ]
+    ],
+    rect(width: 100%, height: 44pt, fill: luma(245), stroke: 0.8pt + luma(140), inset: 4pt)[
+      #align(center + horizon)[
+        *2b*\
+        #text(font: "DejaVu Sans Mono", weight: "bold", fill: luma(60))[00]
+      ]
+    ],
+  ),
+  align(center)[
+    #text(size: 8pt, fill: luma(130))[Concatenated 32-bit word-aligned PC: ]
+    #text(font: "DejaVu Sans Mono", weight: "bold")[0000 0000 0100 0000 0000 0000 0000 1100 = 0x0040000C]
+  ],
+  text(weight: "bold", fill: rgb("#8A5A44"))[Why instruction addresses always end in #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[0], #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[4], #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[8], or #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[C] (low 2 bits are always #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em)[00])],
+  grid(
+    columns: (112pt, 112pt, 112pt, 112pt),
+    column-gutter: 6pt,
+    ..(("0x00400000", "00", "00", "0"), ("0x00400004", "01", "00", "4"), ("0x00400008", "10", "00", "8"), ("0x0040000C", "11", "00", "C")).map(((addr, hi, lo, nib)) =>
+      rect(width: 100%, fill: rgb("#F2F8F6"), stroke: 0.7pt + rgb("#1A9988"), radius: 4pt, inset: 6pt)[
+        #align(center)[
+          #text(font: "DejaVu Sans Mono", weight: "bold", addr)\
+          #text(size: 8pt)[low nibble: #text(font: "DejaVu Sans Mono", size: 0.8em, hi)#text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em, fill: rgb("#C2553F"), lo) = #text(font: "DejaVu Sans Mono", weight: "bold", size: 0.8em, nib)]
+        ]
+      ]
+    )
+  ),
+)
 #+END_SRC
 
 Both PC-relative branches and pseudodirect jumps omit those two trailing zero bits from the encoded word and shift left by 2 in hardware, multiplying their byte reach by 4 at zero bit cost.
@@ -256,7 +326,7 @@ Exams test encoding an entire labeled snippet starting at a non-zero base addres
 ** Bit-by-bit derivation for all six target words
 
 - =0x04001258: slt $t2, $t5, $s2= (R-type): ~op = 0~ (=000000=), ~rs = $t5 = 13~ (=01101=), ~rt = $s2 = 18~ (=10010=), ~rd = $t2 = 10~ (=01010=), ~shamt = 0~ (=00000=), ~funct = 42~ (=101010=). Regrouping =0000 0001 1011 0010 0101 0000 0010 1010= gives =0x01B2502A=.
-- =0x0400125C: bne $s2, $s4, ELSE= (I-type): ~op = 5~ (=000101=), ~rs = $s2 = 18~ (=10010=), ~rt = $s4 = 20~ (=10100=). Branch sits at =0x0400125C=, so ~PC + 4 = 0x04001260~. Target =ELSE= is =0x0400126C=, so byte delta is ~0x0400126C - 0x04001260 = +12~ bytes, or ~+12 / 4 = +3~ words (=0x0003=). Packing =0001 0110 0101 0100 0000 0000 0000 0011= gives =0x16540003=.
+- =0x0400125C: bne $s2, $s4, ELSE= (I-type): ~op = 5~ (=000101=), ~rs = $s2 = 18~ (=10010=), ~rt = $s4 = 20~ (=10100=). Branch sits at =0x0400125C=, so ~PC + 4 = 0x04001260~. Target =ELSE= is =0x0400126C=, so byte delta is ~0x0400126C - 0x04001260 = +12~ bytes, or $+12 / 4 = +3$ words (=0x0003=). Packing =0001 0110 0101 0100 0000 0000 0000 0011= gives =0x16540003=.
 - =0x04001260: lw $s4, 84($s1)= (I-type): ~op = 35~ (=100011=), ~rs = $s1 = 17~ (=10001=), ~rt = $s4 = 20~ (=10100=), ~imm16 = 84 = 0x0054~. Packing =1000 1110 0011 0100 0000 0000 0101 0100= gives =0x8E340054=.
 - =0x04001264: j DONE= (J-type): ~op = 2~ (=000010=). Target =DONE= is =0x04001274=. Check that its top 4 bits (=0x0=) match ~(PC + 4)[31:28]~ of =0x04001268= (=0x0=). Drop the top 4 bits and shift right by 2: ~0x04001274 >> 2 = 0x0100049D~ (=00 0001 0000 0000 0000 0100 1001 1101=). Combine ~op = 000010~ with the 26-bit field: =0000 1001 0000 0000 0000 0100 1001 1101= gives =0x0900049D=.
 - =0x0400126C: addi $t2, $t2, -118= (I-type): ~op = 8~ (=001000=), ~rs = $t2 = 10~ (=01010=), ~rt = $t2 = 10~ (=01010=). For =-118= in 16-bit two's complement: ~+118 = 0x0076~, invert to =0xFF89=, add 1 to get =0xFF8A=. Packing =0010 0001 0100 1010 1111 1111 1000 1010= gives =0x214AFF8A=.
@@ -391,12 +461,9 @@ Control-flow instructions cannot fit a full 32-bit target address inside a 32-bi
 
 Conditional branches (=beq=, =bne=) store a signed 16-bit *word* offset relative to =PC + 4= (the address of the next sequential instruction, because hardware increments =PC= during fetch):
 
-#+BEGIN_SRC text
-Encoding:  offset16 = (target - (PC + 4)) / 4
-Decoding:  target   = (PC + 4) + (sign_extend(offset16) << 2)
-#+END_SRC
+$$ "offset"_(16) = ("target" - ("PC" + 4)) / 4, quad "target" = ("PC" + 4) + 4 dot "sign_ext"("offset"_(16)) $$
 
-- Reach: signed 16-bit =offset16= spans =-32768= to =+32767= words (~-2^15~ to ~+2^15 - 1~ instructions), which equals =-131072= to =+131068= bytes (plus or minus 128 KiB) around =PC + 4=.
+- Reach: signed 16-bit =offset16= spans =-32768= to =+32767= words ($-2^15$ to $+2^15 - 1$ instructions), which equals =-131072= to =+131068= bytes (plus or minus 128 KiB) around =PC + 4=.
 - Backward branches produce a negative =offset16= encoded in 16-bit two's complement. For example, branching from ~PC = 0x00400024~ back to =0x00400004= gives ~(0x00400004 - 0x00400028) / 4 = -36 / 4 = -9 = 0xFFF7~.
 - Far-branch workaround: if a conditional branch target lies farther than 128 KiB away, the assembler inverts the branch condition to skip over an unconditional =j= instruction:
 
@@ -411,13 +478,72 @@ Source (out of range):        Assembler rewrite:
 
 Unconditional jumps (=j=, =jal=) use J-type format with a 26-bit word address =target26=. Hardware drops the bottom two zero bits during encoding and restores them during execution, then borrows the top four bits from =PC + 4=:
 
-#+BEGIN_SRC diagram
-  (PC + 4)[31:28]        target26 (from J-word)         00
- +---------------+-----------------------------------+------+
- |    4 bits     |              26 bits              | 2 b  |
- +---------------+-----------------------------------+------+
- 31            28 27                                2 1    0
-                     = 32-bit jump target address
+#+CAPTION: MIPS32 pseudodirect jump target address assembly combining upper =PC+4= bits, the 26-bit J-type immediate, and two zero alignment bits.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-bg = luma(245)
+
+#let w1 = 104pt
+#let w2 = 272pt
+#let w3 = 92pt
+
+#stack(dir: ttb, spacing: 6pt,
+  grid(
+    columns: (w1, w2, w3),
+    align: center + bottom,
+    [#text(size: 8pt, fill: teal, weight: "semibold")[From `PC + 4` (upper 4 bits)] #linebreak() #text(size: 10pt, fill: teal)[↓]],
+    [#text(size: 8pt, fill: coral, weight: "semibold")[From J-type instruction `instr[25:0]` (26 bits)] #linebreak() #text(size: 10pt, fill: coral)[↓]],
+    [#text(size: 8pt, fill: luma(90), weight: "semibold")[Word align (`<< 2`)] #linebreak() #text(size: 10pt, fill: luma(90))[↓]],
+  ),
+
+  grid(
+    columns: (w1, w2, w3),
+    grid(columns: (1fr, 1fr), align: (left, right),
+      [#h(3pt) #text(size: 8pt, fill: luma(95))[`31`]], [#text(size: 8pt, fill: luma(95))[`28`] #h(3pt)]),
+    grid(columns: (1fr, 1fr), align: (left, right),
+      [#h(3pt) #text(size: 8pt, fill: luma(95))[`27`]], [#text(size: 8pt, fill: luma(95))[`2`] #h(3pt)]),
+    grid(columns: (1fr, 1fr), align: (left, right),
+      [#h(3pt) #text(size: 8pt, fill: luma(95))[`1`]], [#text(size: 8pt, fill: luma(95))[`0`] #h(3pt)]),
+  ),
+
+  grid(
+    columns: (w1, w2, w3),
+    rows: (42pt,),
+    align: center + horizon,
+    grid.cell(fill: teal-bg, stroke: 0.8pt + teal)[
+      #text(font: "DejaVu Sans Mono", weight: "bold", fill: teal)[(PC + 4)[31:28]]
+      #linebreak()
+      #text(size: 8pt, fill: luma(75))[4 bits]
+    ],
+    grid.cell(fill: coral-bg, stroke: 0.8pt + coral)[
+      #text(font: "DejaVu Sans Mono", weight: "bold", fill: coral)[target26]
+      #linebreak()
+      #text(size: 8pt, fill: luma(75))[26 bits (word address within 256 MiB region)]
+    ],
+    grid.cell(fill: gray-bg, stroke: 0.8pt + gray-stroke)[
+      #text(font: "DejaVu Sans Mono", weight: "bold", fill: luma(60))[00]
+      #linebreak()
+      #text(size: 8pt, fill: luma(85))[2 bits]
+    ],
+  ),
+
+  rect(width: w1 + w2 + w3, fill: luma(250), stroke: 0.7pt + gray-stroke, radius: 3pt, inset: 5pt)[
+    #align(center)[
+      #text(weight: "bold")[32-bit Jump Target Address]
+      #h(6pt) `=` #h(6pt)
+      #text(fill: teal)[`(PC + 4)[31:28]`] #h(2pt) `||` #h(2pt)
+      #text(fill: coral)[`target26`] #h(2pt) `||` #h(2pt)
+      #text(fill: luma(70))[`00`]
+    ]
+  ]
+)
 #+END_SRC
 
 #+BEGIN_SRC text
@@ -472,12 +598,47 @@ exit:
 
 Every MIPS instruction locates its operands or next =PC= using one of five addressing modes.
 
-#+BEGIN_SRC diagram
-1. Immediate:      [ op | rs | rt |    imm16     ] -> constant value
-2. Register:       [ op | rs | rt | rd | sh | fn ] -> Reg[rs], Reg[rt]
-3. Base:           [ op | rs | rt |    imm16     ] -> Mem[Reg[rs] + imm16]
-4. PC-relative:    [ op | rs | rt |    imm16     ] -> (PC+4) + (imm16 << 2)
-5. Pseudodirect:   [ op |       target26         ] -> (PC+4)[31:28]:(t26<<2)
+#+CAPTION: The five MIPS addressing modes and how each computes its operand or target PC.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#diagram(
+  spacing: (16pt, 10pt),
+  node-stroke: 0.8pt + rgb("#1A9988"),
+  edge-stroke: 0.9pt + luma(130),
+
+  // Row 0: Immediate
+  node((0, 0), align(left)[*1. Immediate*\ `addi $t0, $t1, 100`], fill: rgb("#E6F4F1"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 112pt, name: <m1>),
+  node((1, 0), align(center)[`imm16` inside instruction], fill: rgb("#F2F8F6"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 170pt, name: <c1>),
+  node((2, 0), align(center)[Direct constant], fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 92pt, name: <r1>),
+  edge(<m1>, <c1>, "-|>"), edge(<c1>, <r1>, "-|>"),
+
+  // Row 1: Register
+  node((0, 1), align(left)[*2. Register*\ `add $t0, $t1, $t2`], fill: rgb("#E6F4F1"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 112pt, name: <m2>),
+  node((1, 1), align(center)[`RegFile[rs]`, `RegFile[rt]`], fill: rgb("#F2F8F6"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 170pt, name: <c2>),
+  node((2, 1), align(center)[Register value], fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 92pt, name: <r2>),
+  edge(<m2>, <c2>, "-|>"), edge(<c2>, <r2>, "-|>"),
+
+  // Row 2: Base / Displacement
+  node((0, 2), align(left)[*3. Base / Displacement*\ `lw $t0, 32($s3)`], fill: rgb("#E6F4F1"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 112pt, name: <m3>),
+  node((1, 2), align(center)[`RegFile[rs] + SignExt(imm16)`], fill: rgb("#F2F8F6"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 170pt, name: <c3>),
+  node((2, 2), align(center)[`Memory[addr]`], fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 92pt, name: <r3>),
+  edge(<m3>, <c3>, "-|>"), edge(<c3>, <r3>, "-|>"),
+
+  // Row 3: PC-Relative Branch
+  node((0, 3), align(left)[*4. PC-Relative Branch*\ `beq $s0, $s1, L1`], fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 112pt, name: <m4>),
+  node((1, 3), align(center)[`(PC+4) + (SignExt(imm16) << 2)`], fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 170pt, name: <c4>),
+  node((2, 3), align(center)[Branch target PC], fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 92pt, name: <r4>),
+  edge(<m4>, <c4>, "-|>", stroke: 0.9pt + rgb("#C2553F")), edge(<c4>, <r4>, "-|>", stroke: 0.9pt + rgb("#C2553F")),
+
+  // Row 4: Pseudodirect Jump
+  node((0, 4), align(left)[*5. Pseudodirect Jump*\ `j Target`], fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 112pt, name: <m5>),
+  node((1, 4), align(center)[`(PC+4)[31:28] || target26 || 00`], fill: rgb("#FDF3F0"), stroke: 0.8pt + rgb("#C2553F"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 170pt, name: <c5>),
+  node((2, 4), align(center)[Jump target PC], fill: rgb("#FAF6F2"), stroke: 0.8pt + rgb("#8A5A44"), corner-radius: 4pt, inset: 6pt, height: 32pt, width: 92pt, name: <r5>),
+  edge(<m5>, <c5>, "-|>", stroke: 0.9pt + rgb("#C2553F")), edge(<c5>, <r5>, "-|>", stroke: 0.9pt + rgb("#C2553F")),
+)
 #+END_SRC
 
 | Mode | Format | Operand or target formula | Reach or range | Example |
@@ -485,7 +646,7 @@ Every MIPS instruction locates its operands or next =PC= using one of five addre
 | Immediate | I | 16-bit constant embedded in =imm16= | =-32768=..=32767= (signed) or =0=..=65535= (unsigned) | =addi $t0, $t1, 12= |
 | Register | R | Value held in register =rs=, =rt=, or =rd= | Full 32-bit word (or 4 GiB target for =jr=) | =add $s0, $s1, $s2= |
 | Base (displacement) | I | Memory at =Reg[rs] + sign_extend(imm16)= | Plus or minus 32 KiB around =Reg[rs]= | =lw $s4, 84($s1)= |
-| PC-relative | I | =(PC + 4) + (sign_extend(imm16) << 2)= | Plus or minus 128 KiB (=2^15= words) from =PC + 4= | =bne $t0, $zero, loop= |
+| PC-relative | I | =(PC + 4) + (sign_extend(imm16) << 2)= | Plus or minus 128 KiB ($2^15$ words) from =PC + 4= | =bne $t0, $zero, loop= |
 | Pseudodirect | J | =(PC + 4)[31:28] : (target26 << 2)= | 256 MiB aligned region of =PC + 4= | =j exit= |
 
 * Pseudo-instructions and the build pipeline

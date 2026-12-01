@@ -3,9 +3,109 @@
 
 Hardware stores every integer as a fixed-width vector of bits. The bit pattern alone carries no inherent sign or base; meaning comes from the encoding convention and the instruction that operates on the register.
 
+* What actually matters
+
+- In $n$-bit two's complement, only the MSB carries a negative weight ($-2^(n-1)$) while every lower bit adds a positive power of two, giving an asymmetric range $[-2^(n-1), 2^(n-1) - 1]$ where negation is always =~x + 1= (except the minimum value, which wraps to itself).
+- Hardware reuses one binary adder for both addition and subtraction by feeding =B_i XOR Sub= and =C_0 = Sub= into a ripple-carry chain—the exact ALU core driving [[mips-isa-and-arithmetic]] and [[single-cycle-datapath-and-control]].
+- Signed overflow is *not* carry-out: it happens if and only if $C_"in" != C_"out"$ at the sign bit ($V = C_(n-1) plus.o C_n$), which equals adding two same-sign numbers and getting the opposite sign; unsigned wrap-around checks $C_"out"$ instead (and carries forward into [[multiply-divide-and-ieee754]]).
+
+#+CAPTION: 8-bit two's complement bit weights: only the MSB is negative (-128), making negation ~x + 1.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let mint-bg = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream-bg = rgb("#FAF6F2")
+#let red-acc = rgb("#C2553F")
+#let red-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+
+#let bits = (
+  (idx: "b7 (MSB)", w: "-128", p: $-2^7$, v: "1", msb: true),
+  (idx: "b6", w: "+64", p: $+2^6$, v: "1", msb: false),
+  (idx: "b5", w: "+32", p: $+2^5$, v: "0", msb: false),
+  (idx: "b4", w: "+16", p: $+2^4$, v: "1", msb: false),
+  (idx: "b3", w: "+8", p: $+2^3$, v: "0", msb: false),
+  (idx: "b2", w: "+4", p: $+2^2$, v: "1", msb: false),
+  (idx: "b1", w: "+2", p: $+2^1$, v: "1", msb: false),
+  (idx: "b0 (LSB)", w: "+1", p: $+2^0$, v: "0", msb: false),
+)
+
+#stack(
+  spacing: 8pt,
+  grid(
+    columns: (55pt,) * 8,
+    gutter: 4pt,
+    ..bits.map(b => rect(
+      width: 100%,
+      radius: 4pt,
+      inset: 5pt,
+      fill: if b.msb { red-bg } else { teal-bg },
+      stroke: 0.9pt + if b.msb { red-acc } else { teal },
+      align(center)[
+        #text(size: 8pt, fill: if b.msb { red-acc } else { muted })[#b.idx] \
+        #text(size: 9.5pt, weight: "bold", fill: if b.msb { red-acc } else { teal })[#b.w] \
+        #text(size: 8pt, fill: muted)[#b.p]
+      ],
+    )),
+    ..bits.map(b => rect(
+      width: 100%,
+      radius: 3pt,
+      inset: 4pt,
+      fill: if b.v == "1" {
+        if b.msb { red-bg } else { mint-bg }
+      } else {
+        white
+      },
+      stroke: 0.6pt + luma(200),
+      align(center)[
+        #text(weight: if b.v == "1" { "bold" } else { "regular" }, fill: if b.v == "1" { if b.msb { red-acc } else { teal } } else { muted })[#b.v]
+      ],
+    )),
+  ),
+  align(center)[
+    #text(size: 8pt, fill: muted)[Example #text("1101 0110", font: mono)#sub[2]: ]
+    #text(size: 8pt, fill: red-acc, weight: "bold")[$-128$]#h(0.4em)
+    #text(size: 8pt)[$+ 64 + 16 + 4 + 2 =$]#h(0.4em)
+    #text(size: 8pt, fill: teal, weight: "bold")[$-42$]
+  ],
+  grid(
+    columns: (232pt, 232pt),
+    gutter: 8pt,
+    rect(
+      width: 100%,
+      radius: 4pt,
+      inset: 7pt,
+      fill: red-bg,
+      stroke: 0.8pt + red-acc,
+      [
+        #text(fill: red-acc, weight: "bold")[Why MSB is $-2^(n-1)$] \
+        Only one zero (#text("0000 0000", font: mono)), and adding $1$ to $+127$ (#text("0111 1111", font: mono)) wraps cleanly to $-128$ (#text("1000 0000", font: mono)). Range: $[-2^(n-1), 2^(n-1) - 1]$.
+      ],
+    ),
+    rect(
+      width: 100%,
+      radius: 4pt,
+      inset: 7pt,
+      fill: cream-bg,
+      stroke: 0.8pt + brown,
+      [
+        #text(fill: brown, weight: "bold")[Quick Negate Rule: #text("~x + 1", font: mono)] \
+        Since $x + overline(x) = -1$ (all #text("1", font: mono)s), $x + (overline(x) + 1) = 0$. \
+        *Shortcut:* copy from LSB through the first #text("1", font: mono), then flip all higher bits.
+      ],
+    ),
+  ),
+)
+#+END_SRC
+
 * Positional number systems
 
-In any positional base =r=, a numeral =d_{k-1} ... d_1 d_0 . d_{-1} d_{-2} ...= evaluates to the weighted sum of =d_i * r^i=, where integer positions count leftward from =0= and fractional positions count rightward from =-1=.
+In any positional base =r=, a numeral =d_{k-1} ... d_1 d_0 . d_{-1} d_{-2} ...= evaluates to the weighted sum of $d_i times r^i$, where integer positions count leftward from =0= and fractional positions count rightward from =-1=.
 
 ** Bases 2, 8, 10, and 16
 
@@ -15,19 +115,19 @@ Memorizing key powers of two speeds up every exam conversion and memory-sizing p
 
 | Power | Exact value | Hex | Common name |
 |-------+-------------+-----+-------------|
-| =2^4= | 16 | =0x10= | 1 nibble |
-| =2^8= | 256 | =0x100= | 1 byte range |
-| =2^10= | 1,024 | =0x400= | 1 KiB |
-| =2^12= | 4,096 | =0x1000= | 4 KiB page |
-| =2^16= | 65,536 | =0x10000= | 16-bit range |
-| =2^20= | 1,048,576 | =0x100000= | 1 MiB |
-| =2^30= | 1,073,741,824 | =0x40000000= | 1 GiB |
-| =2^31= | 2,147,483,648 | =0x80000000= | 32-bit sign weight |
-| =2^32= | 4,294,967,296 | =0x100000000= | 4 GiB address space |
+| $2^4$ | 16 | =0x10= | 1 nibble |
+| $2^8$ | 256 | =0x100= | 1 byte range |
+| $2^10$ | 1,024 | =0x400= | 1 KiB |
+| $2^12$ | 4,096 | =0x1000= | 4 KiB page |
+| $2^16$ | 65,536 | =0x10000= | 16-bit range |
+| $2^20$ | 1,048,576 | =0x100000= | 1 MiB |
+| $2^30$ | 1,073,741,824 | =0x40000000= | 1 GiB |
+| $2^31$ | 2,147,483,648 | =0x80000000= | 32-bit sign weight |
+| $2^32$ | 4,294,967,296 | =0x100000000= | 4 GiB address space |
 
 Two methods convert a non-negative decimal integer into binary:
 
-- *Greedy power-of-2 subtraction:* subtract the largest power of 2 that fits, place a =1= in that bit column, and repeat until the remainder reaches =0=. For =18=: =18 - 16= leaves =2= (set =2^4=), then =2 - 2= leaves =0= (set =2^1=), producing =10010_2=.
+- *Greedy power-of-2 subtraction:* subtract the largest power of 2 that fits, place a =1= in that bit column, and repeat until the remainder reaches =0=. For =18=: $18 - 16$ leaves =2= (set $2^4$), then $2 - 2$ leaves =0= (set $2^1$), producing =10010_2=.
 - *Repeated division by 2:* divide by =2= repeatedly, record each remainder, and read the remainders *bottom-up* (the final remainder is the MSB).
 
 | Step | Quotient | Remainder | Bit position |
@@ -38,11 +138,11 @@ Two methods convert a non-negative decimal integer into binary:
 | 2 / 2 | 1 | 0 | bit 3 |
 | 1 / 2 | 0 | 1 | bit 4 (MSB) |
 
-Reading bottom-up gives =10010_2=, which equals ~16 + 2 = 18~.
+Reading bottom-up gives =10010_2=, which equals $16 + 2 = 18$.
 
 ** Fast binary, octal, and hex grouping
 
-Because =16= equals =2^4=, every 4-bit nibble translates directly to one hexadecimal digit without passing through decimal. Similarly, because =8= equals =2^3=, every 3-bit group maps to one octal digit.
+Because =16= equals $2^4$, every 4-bit nibble translates directly to one hexadecimal digit without passing through decimal. Similarly, because =8= equals $2^3$, every 3-bit group maps to one octal digit.
 
 | Binary | Dec | Hex | Binary | Dec | Hex |
 |--------+-----+-----+--------+-----+-----|
@@ -70,12 +170,12 @@ Concatenating the four digits yields =0x1AFD=. Converting hex back to binary rev
 
 ** Binary fractional conversions (bridge to IEEE 754)
 
-Bits to the right of the binary point carry negative powers of two: =2^-1= (=0.5=), =2^-2= (=0.25=), =2^-3= (=0.125=), and =2^-4= (=0.0625=).
+Bits to the right of the binary point carry negative powers of two: $2^(-1)$ (=0.5=), $2^(-2)$ (=0.25=), $2^(-3)$ (=0.125=), and $2^(-4)$ (=0.0625=).
 
 To decode =100110.1101_2= into decimal, split at the binary point:
 
-- Integer part: =100110_2= evaluates to ~32 + 4 + 2 = 38~.
-- Fractional part: =.1101_2= evaluates to ~0.5 + 0.25 + 0 + 0.0625 = 0.8125~.
+- Integer part: =100110_2= evaluates to $32 + 4 + 2 = 38$.
+- Fractional part: =.1101_2= evaluates to $0.5 + 0.25 + 0 + 0.0625 = 0.8125$.
 - Combined value: =38.8125=.
 
 To convert a decimal fraction into binary, multiply the fractional part by =2= repeatedly, emit the resulting integer digit (=0= or =1=) *top-down*, and carry only the remaining fraction into the next step.
@@ -87,7 +187,7 @@ Exact dyadic fractions (denominators equal to a power of 2) terminate cleanly:
 | =0.625= (=5/8=) | =0.625 x 2 -> 1.25= (=1=) | =0.25 x 2 -> 0.50= (=0=) | =0.50 x 2 -> 1.00= (=1=) | =0.101_2= |
 | =0.375= (=3/8=) | =0.375 x 2 -> 0.75= (=0=) | =0.75 x 2 -> 1.50= (=1=) | =0.50 x 2 -> 1.00= (=1=) | =0.011_2= |
 
-A terminating decimal fraction terminates in binary *if and only if* its reduced denominator is a power of 2. Because =0.1_10= (~1/10 = 1/(2 x 5)~) contains the prime factor =5=, repeated multiplication by =2= enters a permanent 4-step cycle:
+A terminating decimal fraction terminates in binary *if and only if* its reduced denominator is a power of 2. Because =0.1_10= ($1/10 = 1/(2 times 5)$) contains the prime factor =5=, repeated multiplication by =2= enters a permanent 4-step cycle:
 
 | Step | Product | Bit emitted | Next fraction |
 |------+---------+-------------+---------------|
@@ -97,11 +197,15 @@ A terminating decimal fraction terminates in binary *if and only if* its reduced
 | 0.8 x 2 | 1.6 | =1= | 0.6 |
 | 0.6 x 2 | 1.2 | =1= | 0.2 (cycle repeats) |
 
-Reading top-down gives the non-terminating binary fraction =0.1_10= as =0.0001100110011..._2=. Because IEEE 754 floating-point registers store a finite mantissa (23 fraction bits in single precision, 52 in double precision), both =0.1= and =0.2= must be rounded upon storage. Adding the two rounded binary approximations produces a tiny rounding residual, which is why =0.1 + 0.2= evaluates to =0.30000000000000004= rather than exact =0.3= in IEEE 754 double precision.
+Reading top-down gives the non-terminating binary fraction =0.1_10= as =0.0001100110011..._2=. Because IEEE 754 floating-point registers store a finite mantissa (23 fraction bits in single precision, 52 in double precision), both =0.1= and =0.2= must be rounded upon storage. Adding the two rounded binary approximations produces a tiny rounding residual, which is why $0.1 + 0.2$ evaluates to =0.30000000000000004= rather than exact =0.3= in IEEE 754 double precision.
 
 * Unsigned integers and modular wrap-around
 
-An ~n=-bit unsigned integer allocates all =n~ bits to magnitude, representing =0= through =2^n - 1=. Unsigned integers model memory addresses, array sizes, bitmasks, and counts that cannot be negative.
+An =n=-bit unsigned integer allocates all $n$ bits to magnitude, representing $0$ through $2^n - 1$:
+
+$$ x = "sum_"(i=0)^(n-1) b_i dot 2^i $$
+
+Unsigned integers model memory addresses, array sizes, bitmasks, and counts that cannot be negative.
 
 | Width | Range (decimal) | Range (hex) |
 |-------+-----------------+-------------|
@@ -111,19 +215,19 @@ An ~n=-bit unsigned integer allocates all =n~ bits to magnitude, representing =0
 | 16-bit | =0 .. 65,535= | =0x0000 .. 0xFFFF= |
 | 32-bit | =0 .. 4,294,967,295= | =0x00000000 .. 0xFFFFFFFF= |
 
-In unsigned addition, *carry-out = 1* from the MSB (=C_n= equals =1=) is the exact condition for unsigned overflow: the mathematical sum exceeds =2^n - 1=, and the ~n=-bit register keeps only the sum modulo =2^n~.
+In unsigned addition, *carry-out* $C_n = 1$ from the MSB is the exact condition for unsigned overflow: the mathematical sum exceeds $2^n - 1$, and the =n=-bit register keeps only the sum modulo $2^n$.
 
-Consider 6-bit unsigned addition ~26 + 38 = 64~:
+Consider 6-bit unsigned addition $26 + 38 = 64$:
 
-- =26= in 6 bits is =011010_2= (=16 + 8 + 2=).
-- =38= in 6 bits is =100110_2= (=32 + 4 + 2=).
-- Sum: =011010 + 100110= yields =1 000000_2=.
+- =26= in 6 bits is =011010_2= ($16 + 8 + 2$).
+- =38= in 6 bits is =100110_2= ($32 + 4 + 2$).
+- Sum: $011010 + 100110$ yields =1 000000_2=.
 
-The 6-bit result wraps to =000000_2= (=0=), while carry-out =C_6= (=1=) flags unsigned overflow. Similarly, unsigned subtraction =A - B= underflows whenever =A < B=: in 4-bit unsigned arithmetic, =3 - 5= wraps modulo 16 to =14= (=1110_2=).
+The 6-bit result wraps to =000000_2= (=0=), while carry-out =C_6= (=1=) flags unsigned overflow. Similarly, unsigned subtraction $A - B$ underflows whenever $A < B$: in 4-bit unsigned arithmetic, $3 - 5$ wraps modulo 16 to =14= (=1110_2=).
 
 * Signed encodings compared
 
-Three historical encodings divide the =2^n= bit patterns between non-negative and negative integers. Placing all three side by side on 3 bits exposes why every modern ISA standardizes on two's complement.
+Three historical encodings divide the $2^n$ bit patterns between non-negative and negative integers. Placing all three side by side on 3 bits exposes why every modern ISA standardizes on two's complement.
 
 | 3-bit pattern | Unsigned | Sign-Magnitude | One's Complement | Two's Complement |
 |---------------+----------+----------------+------------------+------------------|
@@ -141,7 +245,7 @@ At general width =n= bits and 32-bit MIPS width, the structural trade-offs are s
 | Property | Sign-Magnitude | One's Complement | Two's Complement |
 |----------+----------------+------------------+------------------|
 | Zero encodings | Two (=+0=, =-0=) | Two (=+0=, =-0=) | One (=00...0=) |
-| =n=-bit range | =-(2^(n-1)-1) .. +(2^(n-1)-1)= | =-(2^(n-1)-1) .. +(2^(n-1)-1)= | =-2^(n-1) .. +(2^(n-1)-1)= |
+| =n=-bit range | $-(2^(n-1)-1) .. +(2^(n-1)-1)$ | $-(2^(n-1)-1) .. +(2^(n-1)-1)$ | $-2^(n-1) .. +(2^(n-1)-1)$ |
 | 32-bit decimal range | =-2,147,483,647 .. +2,147,483,647= | =-2,147,483,647 .. +2,147,483,647= | =-2,147,483,648 .. +2,147,483,647= |
 | 32-bit hex extremes | =0xFFFFFFFF .. 0x7FFFFFFF= | =0x80000000 .. 0x7FFFFFFF= | =0x80000000 .. 0x7FFFFFFF= |
 | Negation rule | Flip MSB | Flip all bits (=~X=) | Flip all bits and add 1 (=~X + 1=) |
@@ -151,37 +255,157 @@ Two's complement wins on every architectural metric:
 
 - *Single zero:* =0x00000000= is the sole representation of zero, so equality branches (=beq=, =bne=) compare raw bit patterns directly.
 - *Uniform addition hardware:* signed and unsigned addition execute on the exact same binary adder circuit without sign-dependent branching.
-- *Asymmetric range:* eliminating =-0= buys one additional negative value, =-2^(n-1)=. In 32-bit MIPS, =INT_MIN= (=-2,147,483,648=, =0x80000000=) has no positive counterpart because =INT_MAX= is =+2,147,483,647= (=0x7FFFFFFF=).
+- *Asymmetric range:* eliminating =-0= buys one additional negative value, $-2^(n-1)$. In 32-bit MIPS, =INT_MIN= (=-2,147,483,648=, =0x80000000=) has no positive counterpart because =INT_MAX= is =+2,147,483,647= (=0x7FFFFFFF=).
 - *Instant sign test:* the MSB is =1= for every negative integer and =0= for every non-negative integer.
 
-Visualize ~n=-bit two's complement as a modular number wheel. On 4 bits, crossing the top seam (=1111 -> 0000~) is unsigned wrap-around (valid signed ~-1 + 1 = 0~), while crossing the bottom seam (=0111 -> 1000=) is signed overflow (~+7 + 1 = -8~):
+Visualize =n=-bit two's complement as a modular number wheel. On 4 bits, crossing the top seam (=1111 -> 0000=) is unsigned wrap-around (valid signed $-1 + 1 = 0$), while crossing the bottom seam (=0111 -> 1000=) is signed overflow ($+7 + 1 = -8$):
 
-#+NAME: twos-complement-wheel
-#+BEGIN_SRC diagram
-                    0000 (0)
-             1111 (-1) | 0001 (+1)     <-- unsigned seam (C_out=1)
-          1110 (-2)    |    0010 (+2)      valid in signed arithmetic
-        1101 (-3)      |      0011 (+3)
-       1100 (-4)       +       0100 (+4)
-        1011 (-5)      |      0101 (+5)
-          1010 (-6)    |    0110 (+6)
-             1001 (-7) | 0111 (+7)     <-- signed overflow seam
-                    1000 (-8)              (+7 + 1 -> -8, -8 - 1 -> +7)
+#+CAPTION: 4-bit two's complement number wheel showing modular arithmetic, the unsigned carry-out seam between 1111 and 0000, and the signed overflow seam between 0111 (+7) and 1000 (-8).
+#+BEGIN_SRC typst :results svg
+#import "@preview/cetz:0.5.2": canvas, draw
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+
+#canvas(length: 1cm, {
+  import draw: *
+
+  let R = 3.1
+  let R-lbl = 3.4
+
+  let entries = (
+    ("0000", "0"),  ("0001", "+1"), ("0010", "+2"), ("0011", "+3"),
+    ("0100", "+4"), ("0101", "+5"), ("0110", "+6"), ("0111", "+7"),
+    ("1000", "-8"), ("1001", "-7"), ("1010", "-6"), ("1011", "-5"),
+    ("1100", "-4"), ("1101", "-3"), ("1110", "-2"), ("1111", "-1"),
+  )
+
+  arc((0, 0), start: 90deg, stop: -78.75deg, radius: R, anchor: "origin", stroke: 4pt + teal-soft)
+  arc((0, 0), start: 281.25deg, stop: 101.25deg, radius: R, anchor: "origin", stroke: 4pt + brown-soft)
+  circle((0, 0), radius: R, stroke: 1pt + gray-stroke)
+
+  arc((0, 0), start: 52deg, stop: 12deg, radius: 2.25, anchor: "origin", stroke: 0.9pt + teal, mark: (end: ">", fill: teal, scale: 0.55))
+  content((2.05 * calc.cos(32deg), 2.05 * calc.sin(32deg)), anchor: "east", text(size: 8pt, weight: "semibold", fill: teal)[$+1$])
+
+  arc((0, 0), start: 128deg, stop: 168deg, radius: 2.25, anchor: "origin", stroke: 0.9pt + brown, mark: (end: ">", fill: brown, scale: 0.55))
+  content((2.05 * calc.cos(148deg), 2.05 * calc.sin(148deg)), anchor: "west", text(size: 8pt, weight: "semibold", fill: brown)[$-1$])
+
+  let a-wrap = 101.25deg
+  line(
+    (1.18 * calc.cos(a-wrap), 1.18 * calc.sin(a-wrap)),
+    (4.0 * calc.cos(a-wrap), 4.0 * calc.sin(a-wrap)),
+    stroke: (paint: teal, thickness: 1.3pt, dash: "dashed"),
+  )
+  let wrap-c = (4.0 * calc.cos(a-wrap), 4.0 * calc.sin(a-wrap) + 0.33)
+  rect(
+    (wrap-c.at(0) - 2.1, wrap-c.at(1) - 0.33),
+    (wrap-c.at(0) + 2.1, wrap-c.at(1) + 0.33),
+    radius: 0.1,
+    fill: teal-soft,
+    stroke: 0.9pt + teal,
+  )
+  content(
+    wrap-c,
+    anchor: "center",
+    text(size: 8pt, weight: "bold", fill: teal)[Unsigned wrap ($C_"out" = 1$)],
+  )
+
+  let a-ovf = -78.75deg
+  line(
+    (1.18 * calc.cos(a-ovf), 1.18 * calc.sin(a-ovf)),
+    (4.0 * calc.cos(a-ovf), 4.0 * calc.sin(a-ovf)),
+    stroke: (paint: coral, thickness: 1.3pt, dash: "dashed"),
+  )
+  let ovf-c = (4.0 * calc.cos(a-ovf), 4.0 * calc.sin(a-ovf) - 0.33)
+  rect(
+    (ovf-c.at(0) - 1.9, ovf-c.at(1) - 0.33),
+    (ovf-c.at(0) + 1.9, ovf-c.at(1) + 0.33),
+    radius: 0.1,
+    fill: coral-soft,
+    stroke: 0.9pt + coral,
+  )
+  content(
+    ovf-c,
+    anchor: "center",
+    text(size: 8pt, weight: "bold", fill: coral)[Signed overflow seam],
+  )
+
+  for i in range(16) {
+    let ang = 90deg - i * 22.5deg
+    let (bits, val) = entries.at(i)
+    let is-neg = i >= 8
+    let dot-col = if i == 7 or i == 8 { coral } else if is-neg { brown } else { teal }
+
+    let px = R * calc.cos(ang)
+    let py = R * calc.sin(ang)
+    circle((px, py), radius: 0.11, fill: dot-col, stroke: 0.7pt + white)
+
+    // nudge the two centred labels tangentially off their seam lines
+    let lx = R-lbl * calc.cos(ang) + (if i == 0 { 0.28 } else if i == 8 { -0.28 } else { 0 })
+    let ly = R-lbl * calc.sin(ang)
+    let anc = if i == 0 {
+      "south"
+    } else if i == 1 or i == 2 {
+      "south-west"
+    } else if i >= 3 and i <= 5 {
+      "west"
+    } else if i == 6 or i == 7 {
+      "north-west"
+    } else if i == 8 {
+      "north"
+    } else if i == 9 or i == 10 {
+      "north-east"
+    } else if i >= 11 and i <= 13 {
+      "east"
+    } else {
+      "south-east"
+    }
+
+    let lbl-weight = if i == 0 or i == 7 or i == 8 or i == 15 { "bold" } else { "regular" }
+    content(
+      (lx, ly),
+      anchor: anc,
+      text(size: 8pt, weight: lbl-weight, fill: if i == 7 or i == 8 { coral } else if is-neg { brown } else { luma(35) })[
+        #text(bits, font: "DejaVu Sans Mono") (#val)
+      ],
+    )
+  }
+
+  rect((-4.556, -4.62), (4.644, 4.62), stroke: none, fill: none)
+
+  content(
+    (0, 0),
+    align(center)[
+      #text(size: 9pt, weight: "bold", fill: luma(35))[4-bit Wheel] #linebreak()
+      #text(size: 8pt, fill: luma(100))[Two's Complement #linebreak() (mod 16)]
+    ],
+  )
+})
 #+END_SRC
 
 * Two's complement conversion, negation, and extension
 
-Two's complement is a weighted positional code where bit =n-1= (the MSB) carries a *negative* weight of =-2^(n-1)= while bits =n-2= down to =0= carry standard positive weights =+2^(n-2) .. +2^0=.
+Two's complement is a weighted positional code where bit $n-1$ (the MSB) carries a *negative* weight of $-2^(n-1)$ while bits $n-2$ down to $0$ carry standard positive weights $+2^(n-2)$ down to $+2^0$:
+
+$$ x = -"b_"(n-1) dot 2^(n-1) + "sum_"(i=0)^(n-2) b_i dot 2^i, quad x in [-2^(n-1), 2^(n-1) - 1] $$
 
 ** Weighted MSB formula and invert-plus-one
 
 Two equivalent procedures convert between decimal and =n=-bit two's complement:
 
-- *Weighted MSB formula (bits to decimal):* sum the weights of all =1= bits, using =-2^(n-1)= for the MSB. For an 8-bit number, bit 7 contributes =-128= and bits 6..0 contribute =+64, +32, +16, +8, +4, +2, +1=.
-- *Invert-and-add-1 (negation in either direction):* =-X= equals =~X + 1= modulo =2^n=. Because =X + ~X= equals =11...1_2= (=-1=) for every bit string =X=, adding =1= to both sides gives ~X + (NOT X + 1) = 0~ modulo =2^n=.
+- *Weighted MSB formula (bits to decimal):* sum the weights of all =1= bits, using $-2^(n-1)$ for the MSB. For an 8-bit number, bit 7 contributes =-128= and bits 6..0 contribute =+64, +32, +16, +8, +4, +2, +1=.
+- *Invert-and-add-1 (negation in either direction):* =-X= equals =~X + 1= modulo $2^n$. Because =X + ~X= equals =11...1_2= (=-1=) for every bit string =X=, adding =1= to both sides gives ~X + (NOT X + 1) = 0~ modulo $2^n$.
 - *Right-to-left scan shortcut:* copy bits from the LSB leftward up to and including the first =1=, then invert every bit strictly to its left. This avoids manual carry propagation on paper.
 
-Check the boundary case =INT_MIN= (=0x80000000=): inverting gives =0x7FFFFFFF=, and adding =1= yields =0x80000000= again. Negating =-2^(n-1)= overflows back to itself because =+2^(n-1)= does not fit in =n= signed bits.
+Check the boundary case =INT_MIN= (=0x80000000=): inverting gives =0x7FFFFFFF=, and adding =1= yields =0x80000000= again. Negating $-2^(n-1)$ overflows back to itself because $+2^(n-1)$ does not fit in =n= signed bits.
 
 ** ExtraEx1 exact worked conversions
 
@@ -189,30 +413,30 @@ The table below collects all six ELEC2350 ExtraEx1 conversions alongside their s
 
 | Input | Width | Invert-and-add-1 check | Weighted MSB check | Result |
 |-------+-------+------------------------+--------------------+--------|
-| =0b10101010= | 8-bit | =~10101010 + 1 -> 01010110= (=86=) | =-128 + 32 + 8 + 2= | =-86= |
-| =0b01000000= | 8-bit | MSB is =0= (non-negative) | =0 + 64= | =+64= |
-| =0b11111111= | 8-bit | =~11111111 + 1 -> 00000001= (=1=) | =-128 + 127= | =-1= |
-| =-173= | 32-bit | =+173 -> 0x000000AD=, =~ + 1 -> 0xFFFFFF53= | =-256 + 0x53= (=-256 + 83=) | =0xFFFFFF53= |
-| =238= | 32-bit | Non-negative: =14 x 16 + 14= | =0 + 238= | =0x000000EE= |
-| =-64= | 32-bit | =+64 -> 0x00000040=, =~ + 1 -> 0xFFFFFFC0= | =-256 + 0xC0= (=-256 + 192=) | =0xFFFFFFC0= |
+| =0b10101010= | 8-bit | =~10101010 + 1 -> 01010110= (=86=) | $-128 + 32 + 8 + 2$ | =-86= |
+| =0b01000000= | 8-bit | MSB is =0= (non-negative) | $0 + 64$ | =+64= |
+| =0b11111111= | 8-bit | =~11111111 + 1 -> 00000001= (=1=) | $-128 + 127$ | =-1= |
+| =-173= | 32-bit | =+173 -> 0x000000AD=, =~ + 1 -> 0xFFFFFF53= | =-256 + 0x53= ($-256 + 83$) | =0xFFFFFF53= |
+| =238= | 32-bit | Non-negative: $14 times 16 + 14$ | $0 + 238$ | =0x000000EE= |
+| =-64= | 32-bit | =+64 -> 0x00000040=, =~ + 1 -> 0xFFFFFFC0= | =-256 + 0xC0= ($-256 + 192$) | =0xFFFFFFC0= |
 
 Walk through =-173= in 32 bits step by step:
 
-- Encode magnitude =+173=: =128 + 32 + 8 + 4 + 1= gives =1010 1101_2=, or =0x000000AD=.
-- Invert all 32 bits: =~0x000000AD= becomes =0xFFFFFF52= (each hex digit =d= maps to =15 - d=).
+- Encode magnitude =+173=: $128 + 32 + 8 + 4 + 1$ gives =1010 1101_2=, or =0x000000AD=.
+- Invert all 32 bits: =~0x000000AD= becomes =0xFFFFFF52= (each hex digit =d= maps to $15 - d$).
 - Add =1=: =0xFFFFFF52 + 1= gives =0xFFFFFF53=.
 
 Walk through =-64= in 32 bits using the same hex-complement trick:
 
 - Encode magnitude =+64= as =0x00000040=.
-- Invert every hex digit (=15 - d=): =0xFFFFFFBF=.
+- Invert every hex digit ($15 - d$): =0xFFFFFFBF=.
 - Add =1=: =0xFFFFFFBF + 1= gives =0xFFFFFFC0=.
 
 ** Sign extension vs zero extension
 
 Widening an 8-bit byte or 16-bit halfword into a 32-bit register requires filling the newly added upper bits.
 
-- *Sign extension (signed integers):* replicate the original MSB into every new upper bit position. Adding one copy of the MSB preserves value because =-2^k= equals =-2^(k+1) + 2^k=; repeating this up to bit 31 leaves the numeric value invariant.
+- *Sign extension (signed integers):* replicate the original MSB into every new upper bit position. Adding one copy of the MSB preserves value because $-2^k$ equals $-2^(k+1) + 2^k$; repeating this up to bit 31 leaves the numeric value invariant.
 - *Zero extension (unsigned integers and bitmasks):* fill every new upper bit with =0=.
 
 | Narrow pattern | Width | Sign-extended (32-bit) | Signed value | Zero-extended (32-bit) | Unsigned value |
@@ -233,8 +457,8 @@ In MIPS32, load and immediate instructions encode the extension policy directly 
 
 Bit shifts connect directly to sign extension and fast integer scaling:
 
-- *Shift left logical (=sll=):* shifts left by =k= bits and fills vacated low bits with =0=, multiplying by =2^k= modulo =2^32=.
-- *Shift right logical (=srl=):* shifts right by =k= bits and fills vacated high bits with =0=, implementing unsigned integer division by =2^k=.
+- *Shift left logical (=sll=):* shifts left by =k= bits and fills vacated low bits with =0=, multiplying by $2^k$ modulo $2^32$.
+- *Shift right logical (=srl=):* shifts right by =k= bits and fills vacated high bits with =0=, implementing unsigned integer division by $2^k$.
 - *Shift right arithmetic (=sra=):* shifts right by =k= bits and replicates the sign bit into vacated high bits, preserving the sign of negative two's complement integers.
 
 | Input (32-bit) | Signed value | =sll 1= | =srl 1= | =sra 1= |
@@ -242,7 +466,7 @@ Bit shifts connect directly to sign extension and fast integer scaling:
 | =0xFFFFFFFC= | =-4= | =0xFFFFFFF8= (=-8=) | =0x7FFFFFFE= (=2,147,483,646=) | =0xFFFFFFFE= (=-2=) |
 | =0xFFFFFFFB= | =-5= | =0xFFFFFFF6= (=-10=) | =0x7FFFFFFD= (=2,147,483,645=) | =0xFFFFFFFD= (=-3=) |
 
-Notice that =sra= rounds negative odd numbers toward negative infinity (=-5 >> 1= yields =-3=), whereas C signed division (=-5 / 2=) truncates toward zero (=-2=).
+Notice that =sra= rounds negative odd numbers toward negative infinity (=-5 >> 1= yields =-3=), whereas C signed division ($-5 / 2$) truncates toward zero (=-2=).
 
 The C verification lab below prints the exact 32-bit hex patterns for ExtraEx1, a 4-bit =C_in XOR C_out= overflow truth table across four classic operand pairs, and 32-bit sign versus zero extension of =0x80=, =0xFF=, and =0xFFFB=.
 
@@ -336,17 +560,123 @@ int main(void) {
 
 * Signed overflow and MIPS32 integer arithmetic
 
+#+CAPTION: 4-bit ripple-carry adder-subtractor: setting Sub = 1 inverts B and injects C_0 = 1 to compute A + (~B + 1) = A - B.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let mint-bg = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream-bg = rgb("#FAF6F2")
+#let red-acc = rgb("#C2553F")
+#let red-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+
+#diagram(
+  spacing: (22pt, 18pt),
+  edge-stroke: 0.85pt + muted,
+  node-corner-radius: 4pt,
+  mark-scale: 65%,
+
+  // Sub control source (top right), feeds the XOR bus and C_0
+  node(
+    (7.0, -0.62),
+    [#text(fill: brown, weight: "bold")[Sub] \ #text(size: 8pt, fill: muted)[0: Add / 1: Sub]],
+    fill: cream-bg,
+    stroke: 0.9pt + brown,
+    inset: 4pt,
+    name: <sub>,
+  ),
+
+  // Bit 3 (MSB) at x = 1.0
+  node((1.0, 0.0), [$B_3$], stroke: none, inset: 2pt, name: <b3>),
+  node((1.0, 1.15), [#text(fill: brown, weight: "bold", size: 9pt)[$plus.o$]], stroke: none, inset: 1pt, name: <x3>),
+  node((1.0, 2.25), [#text(fill: teal, weight: "bold")[FA 3]], fill: teal-bg, stroke: 0.9pt + teal, width: 42pt, inset: 6pt, name: <fa3>),
+  node((0.80, 1.35), [$A_3$], stroke: none, inset: 3pt, name: <a3>),
+  node((1.0, 3.05), [$S_3$], stroke: none, inset: 2pt, name: <s3>),
+
+  // Bit 2 at x = 2.6
+  node((2.6, 0.0), [$B_2$], stroke: none, inset: 2pt, name: <b2>),
+  node((2.6, 1.15), [#text(fill: brown, weight: "bold", size: 9pt)[$plus.o$]], stroke: none, inset: 1pt, name: <x2>),
+  node((2.6, 2.25), [#text(fill: teal, weight: "bold")[FA 2]], fill: teal-bg, stroke: 0.9pt + teal, width: 42pt, inset: 6pt, name: <fa2>),
+  node((2.40, 1.35), [$A_2$], stroke: none, inset: 3pt, name: <a2>),
+  node((2.6, 3.05), [$S_2$], stroke: none, inset: 2pt, name: <s2>),
+
+  // Bit 1 at x = 4.2
+  node((4.2, 0.0), [$B_1$], stroke: none, inset: 2pt, name: <b1>),
+  node((4.2, 1.15), [#text(fill: brown, weight: "bold", size: 9pt)[$plus.o$]], stroke: none, inset: 1pt, name: <x1>),
+  node((4.2, 2.25), [#text(fill: teal, weight: "bold")[FA 1]], fill: teal-bg, stroke: 0.9pt + teal, width: 42pt, inset: 6pt, name: <fa1>),
+  node((4.00, 1.35), [$A_1$], stroke: none, inset: 3pt, name: <a1>),
+  node((4.2, 3.05), [$S_1$], stroke: none, inset: 2pt, name: <s1>),
+
+  // Bit 0 (LSB) at x = 5.8
+  node((5.8, 0.0), [$B_0$], stroke: none, inset: 2pt, name: <b0>),
+  node((5.8, 1.15), [#text(fill: brown, weight: "bold", size: 9pt)[$plus.o$]], stroke: none, inset: 1pt, name: <x0>),
+  node((5.8, 2.25), [#text(fill: teal, weight: "bold")[FA 0]], fill: teal-bg, stroke: 0.9pt + teal, width: 42pt, inset: 6pt, name: <fa0>),
+  node((5.60, 1.35), [$A_0$], stroke: none, inset: 3pt, name: <a0>),
+  node((5.8, 3.05), [$S_0$], stroke: none, inset: 2pt, name: <s0>),
+
+  // Overflow detector V = C_3 XOR C_4
+  node((0.6, 3.7), [#text(fill: red-acc, weight: "bold", size: 9pt)[$plus.o$]], stroke: none, inset: 1pt, name: <ov>),
+  node((0.6, 4.27), [#text(fill: red-acc, weight: "bold")[$V = C_3 plus.o C_4$]], stroke: none, inset: 2pt, name: <vout>),
+
+  // B_i -> XOR -> FA_i -> S_i and A_i -> FA_i
+  edge(<b3>, <x3>, "->"),
+  edge(<x3>, <fa3>, "->"),
+  edge(<a3>, (0.81, 1.95), "->", snap-to: (none, none)),
+  edge(<fa3>, <s3>, "->", stroke: 0.9pt + teal),
+
+  edge(<b2>, <x2>, "->"),
+  edge(<x2>, <fa2>, "->"),
+  edge(<a2>, (2.41, 1.95), "->", snap-to: (none, none)),
+  edge(<fa2>, <s2>, "->", stroke: 0.9pt + teal),
+
+  edge(<b1>, <x1>, "->"),
+  edge(<x1>, <fa1>, "->"),
+  edge(<a1>, (4.01, 1.95), "->", snap-to: (none, none)),
+  edge(<fa1>, <s1>, "->", stroke: 0.9pt + teal),
+
+  edge(<b0>, <x0>, "->"),
+  edge(<x0>, <fa0>, "->"),
+  edge(<a0>, (5.61, 1.95), "->", snap-to: (none, none)),
+  edge(<fa0>, <s0>, "->", stroke: 0.9pt + teal),
+
+  // Sub bus above the B inputs, dropping into each XOR gate, plus C_0
+  edge(<sub.west>, (1.35, -0.62), "-", stroke: 0.9pt + brown),
+  edge((1.35, -0.62), (1.35, 1.15), <x3.east>, "->", stroke: 0.9pt + brown, corner-radius: 4pt),
+  edge((2.95, -0.62), (2.95, 1.15), <x2.east>, "->", stroke: 0.9pt + brown, corner-radius: 4pt),
+  edge((4.55, -0.62), (4.55, 1.15), <x1.east>, "->", stroke: 0.9pt + brown, corner-radius: 4pt),
+  edge((6.15, -0.62), (6.15, 1.15), <x0.east>, "->", stroke: 0.9pt + brown, corner-radius: 4pt),
+  edge(<sub>, (7.0, 2.25), <fa0>, "->", [#text(size: 8pt, fill: brown)[$C_0 = "Sub"$]], label-side: right, label-sep: 4pt, corner-radius: 5pt, stroke: 0.9pt + brown),
+
+  // Ripple carries right-to-left
+  edge(<fa0>, <fa1>, "->", [#text(size: 8pt, fill: teal)[$C_1$]], label-sep: 3pt, stroke: 0.9pt + teal),
+  edge(<fa1>, <fa2>, "->", [#text(size: 8pt, fill: teal)[$C_2$]], label-sep: 3pt, stroke: 0.9pt + teal),
+  edge(<fa2>, <fa3>, "->", [#text(size: 8pt, fill: red-acc, weight: "bold")[$C_3$]], label-sep: 3pt, stroke: 0.9pt + red-acc),
+  edge(<fa3>, (-0.15, 2.25), "->", [#text(size: 8pt, fill: red-acc, weight: "bold")[$C_4$]], label-sep: 3pt, stroke: 0.9pt + red-acc),
+
+  // Tap C_3 and C_4 into overflow XOR
+  edge((1.8, 2.25), (1.8, 3.7), <ov>, "->", stroke: 0.85pt + red-acc),
+  edge((-0.15, 2.25), (-0.15, 3.7), <ov>, "->", stroke: 0.85pt + red-acc),
+  edge(<ov>, <vout>, "->", stroke: 0.9pt + red-acc),
+)
+#+END_SRC
+
 Unsigned overflow and signed overflow are independent conditions computed from different wires of the same adder. Confusing them causes more exam point losses than any other topic in L2.
 
 ** Why carry-out is ignored in two's complement
 
 In two's complement addition, a carry-out =C_n= equal to =1= does *not* signal signed overflow; it is discarded.
 
-Trace 5-bit signed subtraction =7 - 6= as =7 + (-6)=:
+Trace 5-bit signed subtraction $7 - 6$ as $7 + (-6)$:
 
 - =+7= is =00111_2=.
-- =-6= is =~00110 + 1=, which gives =11001 + 1= or =11010_2=.
-- Sum: =00111 + 11010= yields =1 00001_2=.
+- =-6= is =~00110 + 1=, which gives $11001 + 1$ or =11010_2=.
+- Sum: $00111 + 11010$ yields =1 00001_2=.
 
 Dropping carry-out =C_5= (=1=) leaves =00001_2= (=+1=), which is exact. Because carry into the MSB is =C_4= (=1=) and carry out of the MSB is =C_5= (=1=), their XOR is =1 XOR 1= (=0=, no signed overflow).
 
@@ -356,35 +686,95 @@ Adding two operands of opposite sign can never overflow. Subtracting two operand
 
 | Operation | Operand A | Operand B | Overflow result sign |
 |-----------+-----------+-----------+----------------------|
-| =A + B= | Positive | Positive | Negative |
-| =A + B= | Negative | Negative | Positive |
-| =A - B= | Positive | Negative | Negative |
-| =A - B= | Negative | Positive | Positive |
+| $A + B$ | Positive | Positive | Negative |
+| $A + B$ | Negative | Negative | Positive |
+| $A - B$ | Positive | Negative | Negative |
+| $A - B$ | Negative | Positive | Positive |
 
 Two rules detect all four cases identically:
 
-- *Sign-comparison rule (for hand checks):* same-sign operands in addition yield an opposite-sign result (for =A - B=, apply the rule to =A + (-B)=).
+- *Sign-comparison rule (for hand checks):* same-sign operands in addition yield an opposite-sign result (for $A - B$, apply the rule to $A + (-B)$).
 - *Hardware MSB carry rule (for circuits):* signed overflow is =C_in_MSB XOR C_out_MSB= (=C_{n-1} XOR C_n=), whereas unsigned overflow is =C_out_MSB= (=C_n=).
 
 Check two 6-bit signed examples (valid signed range =-32 .. +31=):
 
-- *Positive overflow (~26 + 20 = 46~):* =011010 + 010100= yields =101110_2= (=-18=). Here =C_5= is =1= and =C_6= is =0=, so =C_5 XOR C_6= is =1= (signed overflow, while unsigned =C_6= is =0= with no overflow).
-- *Negative overflow (~-16 + (-18) = -34~):* =110000 + 101110= yields =1 011110_2= (=+30=). Here =C_5= is =0= and =C_6= is =1=, so =C_5 XOR C_6= is =1= (both signed and unsigned overflow).
+- *Positive overflow ($26 + 20 = 46$):* $011010 + 010100$ yields =101110_2= (=-18=). Here =C_5= is =1= and =C_6= is =0=, so =C_5 XOR C_6= is =1= (signed overflow, while unsigned =C_6= is =0= with no overflow).
+- *Negative overflow ($-16 + (-18) = -34$):* $110000 + 101110$ yields =1 011110_2= (=+30=). Here =C_5= is =0= and =C_6= is =1=, so =C_5 XOR C_6= is =1= (both signed and unsigned overflow).
 
 The 4-bit bit-level diagram below contrasts all three edge cases where carry-out alone misleads you:
 
 #+NAME: overflow-carry-cases
-#+BEGIN_SRC diagram
-Case A: (-1)+(+1)=0       Case B: (+7)+(+1)=-8      Case C: (-8)+(-1)=+7
- C_out=1  C_in=1           C_out=0  C_in=1           C_out=1  C_in=0
- carries: 1 1 1 1 0        carries: 0 1 1 1 0        carries: 1 0 0 0 0
-           1 1 1 1 (-1)              0 1 1 1 (+7)              1 0 0 0 (-8)
-         + 0 0 0 1 (+1)            + 0 0 0 1 (+1)            + 1 1 1 1 (-1)
-         ---------                 ---------                 ---------
-        (1)0 0 0 0 ( 0)           (0)1 0 0 0 (-8)           (1)0 1 1 1 (+7)
- C_in XOR C_out = 0        C_in XOR C_out = 1        C_in XOR C_out = 1
- Signed:   OK              Signed:   OVERFLOW        Signed:   OVERFLOW
- Unsigned: OVERFLOW        Unsigned: OK              Unsigned: OVERFLOW
+#+CAPTION: 4-bit signed overflow rule (V = C_in XOR C_out): carry-out alone does not indicate overflow.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let mint-bg = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let cream-bg = rgb("#FAF6F2")
+#let red-acc = rgb("#C2553F")
+#let red-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+#let mono = "DejaVu Sans Mono"
+
+#table(
+  columns: (96pt, 88pt, 40pt, 40pt, 58pt, 130pt),
+  inset: (x: 6pt, y: 6pt),
+  stroke: 0.6pt + luma(210),
+  align: (left, center, center, center, center, left),
+  fill: (x, y) => if y == 1 {
+    teal
+  } else if y == 2 and x >= 4 {
+    teal-bg
+  } else if y >= 3 and x >= 4 {
+    red-bg
+  } else if y >= 2 and calc.even(y) {
+    mint-bg
+  } else {
+    white
+  },
+  table.cell(
+    colspan: 6,
+    fill: cream-bg,
+    inset: (x: 8pt, y: 6pt),
+    stroke: 0.8pt + brown,
+    align(center)[
+      #text(fill: brown, weight: "bold")[Signed Overflow Rule (4-bit range $[-8, +7]$): ]
+      #text(fill: red-acc, weight: "bold")[$"Overflow" = C_"in" plus.o C_"out"$]
+      #text(fill: muted)[  (sign-bit carry-in vs. carry-out)]
+    ],
+  ),
+  table.header(
+    [#text(fill: white, weight: "bold")[Case]],
+    [#text(fill: white, weight: "bold")[4-bit Binary Sum]],
+    [#text(fill: white, weight: "bold")[$C_"in"$]],
+    [#text(fill: white, weight: "bold")[$C_"out"$]],
+    [#text(fill: white, weight: "bold")[$C_"in" plus.o C_"out"$]],
+    [#text(fill: white, weight: "bold")[Verdict & Why]],
+  ),
+  [*Case A* \ #text("(-1) + (+1) = 0", font: mono)],
+  [#text("1111 + 0001", font: mono) \ #text("= (1) 0000", font: mono)],
+  [*1*],
+  [*1*],
+  [#text(fill: teal, weight: "bold")[0]],
+  [#text(fill: teal, weight: "bold")[No overflow] \ Carry-out discarded; $0$ fits.],
+
+  [*Case B* \ #text("(+7) + (+1) = -8", font: mono)],
+  [#text("0111 + 0001", font: mono) \ #text("= (0) 1000", font: mono)],
+  [*1*],
+  [*0*],
+  [#text(fill: red-acc, weight: "bold")[1]],
+  [#text(fill: red-acc, weight: "bold")[OVERFLOW!] \ Pos + Pos gave Neg ($+8 > +7$).],
+
+  [*Case C* \ #text("(-8) + (-1) = +7", font: mono)],
+  [#text("1000 + 1111", font: mono) \ #text("= (1) 0111", font: mono)],
+  [*0*],
+  [*1*],
+  [#text(fill: red-acc, weight: "bold")[1]],
+  [#text(fill: red-acc, weight: "bold")[OVERFLOW!] \ Neg + Neg gave Pos ($-9 < -8$).],
+)
 #+END_SRC
 
 ** Wrapping vs trapping in MIPS32
@@ -393,7 +783,7 @@ MIPS32 provides two families of integer add/subtract instructions. Both compute 
 
 | Instruction family | Signed overflow behavior | Immediate extension | Typical C compiler use |
 |--------------------+--------------------------+---------------------+------------------------|
-| =addu=, =addiu=, =subu= | Wraps modulo =2^32= (no trap) | =addiu= sign-extends | Default for signed and unsigned C |
+| =addu=, =addiu=, =subu= | Wraps modulo $2^32$ (no trap) | =addiu= sign-extends | Default for signed and unsigned C |
 | =add=, =addi=, =sub= | Traps (arithmetic exception) | =addi= sign-extends | Languages requiring overflow traps |
 
 The program below loads =INT_MAX= (=0x7FFFFFFF=, or =2,147,483,647=), adds =1= via =addiu= to wrap to =0x80000000= (=-2,147,483,648=), and subtracts =1= back via =subu= to return to =2,147,483,647=.
@@ -492,36 +882,136 @@ main:
 
 * Ripple-carry adder-subtractor hardware
 
-Because =A - B= equals =A + (~B) + 1= in two's complement, a single ~n=-bit ripple-carry adder handles both addition and subtraction using one control wire =Sub~ and =n= XOR gates:
+Because $A - B = A + overline(B) + 1$ in two's complement, a single =n=-bit ripple-carry adder handles both addition and subtraction using one control wire =Sub= and $n$ XOR gates:
 
-- When =Sub= is =0=: =B_i XOR 0= passes =B_i= unchanged and =C_0= is =0=, so the adder computes =A + B=.
-- When =Sub= is =1=: =B_i XOR 1= produces =~B_i= and =C_0= is =1=, so the adder computes =A + (~B) + 1=, which equals =A - B=.
+- When =Sub= is =0=: =B_i XOR 0= passes =B_i= unchanged and =C_0= is =0=, so the adder computes $A + B$.
+- When =Sub= is =1=: =B_i XOR 1= produces =~B_i= and =C_0= is =1=, so the adder computes =A + (~B) + 1=, which equals $A - B$.
 - One extra XOR gate taps =C_{n-1}= and =C_n= to drive the signed =Overflow= output.
 
-#+NAME: adder-subtractor-diagram
-#+BEGIN_SRC diagram
-Sub (0=add, 1=sub) ------------------------------------------------------+
-  |                     |                      |                         |
-  |   A_{n-1}  B_{n-1}  |     A_1      B_1     |     A_0      B_0        |
-  |      |        |     |      |        |      |      |        |         |
-  |      |      +---+   |      |      +---+    |      |      +---+       |
-  +------|----->|XOR|   +------|----->|XOR|    +------|----->|XOR|       |
-         |      +---+          |      +---+           |      +---+       |
-         |        |            |        |             |        |         |
-         v        v            v        v             v        v         |
-       +------------+        +------------+         +------------+       |
- C_n <-|  FA_{n-1}  |<-C_{n-1}..   FA_1   |<-- C_1 -|    FA_0    |<- C_0-+
-  |    +------------+  |     +------------+         +------------+
-  |          |         |            |                      |
-  |          v         |            v                      v
-  |       S_{n-1}      |           S_1                    S_0
-  |                    |
-  |   +---+            |
-  +-->|XOR|<-----------+
-      +---+
-        |
-        v
-   Overflow (signed) = C_{n-1} XOR C_n
+#+CAPTION: An =n=-bit ripple-carry adder-subtractor using XOR gates to conditionally invert $B$ and set $C_0 = "Sub"$, with signed overflow detected as $C_(n-1) "XOR" C_n$.
+#+BEGIN_SRC typst :results svg
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let brown = rgb("#8A5A44")
+#let brown-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-fill = luma(245)
+
+#diagram(
+  spacing: (30pt, 26pt),
+  edge-stroke: 0.95pt + gray-stroke,
+  node-corner-radius: 4pt,
+  node-inset: 5pt,
+  mark-scale: 65%,
+
+  node(
+    (0, 0),
+    align(center)[*Sub* #linebreak() #text(size: 7.5pt)[(0=add, 1=sub)]],
+    fill: brown-soft,
+    stroke: 1.1pt + brown,
+    width: 66pt,
+    name: <sub-in>,
+  ),
+  node((1, 0), [], radius: 2pt, fill: brown, stroke: none, shape: circle, name: <t0>),
+  node((2, 0), [], radius: 2pt, fill: brown, stroke: none, shape: circle, name: <t1>),
+  node((4, 0), [], radius: 2pt, fill: brown, stroke: none, shape: circle, name: <tn>),
+
+  edge(<sub-in>, <t0>, "-", stroke: 1.1pt + brown),
+  edge(<t0>, <t1>, "-", stroke: 1.1pt + brown),
+  edge(<t1>, <tn>, "-", stroke: (paint: brown, thickness: 1.1pt, dash: "dashed")),
+
+  node((1, 1), [*XOR*], width: 34pt, fill: gray-fill, stroke: 1pt + gray-stroke, name: <x0>),
+  node((2, 1), [*XOR*], width: 34pt, fill: gray-fill, stroke: 1pt + gray-stroke, name: <x1>),
+  node((4, 1), [*XOR*], width: 34pt, fill: gray-fill, stroke: 1pt + gray-stroke, name: <xn>),
+
+  edge(<t0>, <x0>, "->", stroke: 1pt + brown),
+  edge(<t1>, <x1>, "->", stroke: 1pt + brown),
+  edge(<tn>, <xn>, "->", stroke: 1pt + brown),
+
+  node((rel: (-15pt, 0pt), to: <x0.west>), $B_0$, stroke: none, inset: 2pt, name: <b0>),
+  node((rel: (-15pt, 0pt), to: <x1.west>), $B_1$, stroke: none, inset: 2pt, name: <b1>),
+  node((rel: (-16pt, 0pt), to: <xn.west>), $B_(n-1)$, stroke: none, inset: 2pt, name: <bn>),
+
+  edge(<b0>, <x0>, "->"),
+  edge(<b1>, <x1>, "->"),
+  edge(<bn>, <xn>, "->"),
+
+  node((1, 2), [*$"FA"_0$*], width: 42pt, fill: teal-soft, stroke: 1.1pt + teal, inset: 7pt, name: <fa0>),
+  node((2, 2), [*$"FA"_1$*], width: 42pt, fill: teal-soft, stroke: 1.1pt + teal, inset: 7pt, name: <fa1>),
+  node((3, 2), text(size: 11pt, weight: "bold", fill: luma(110))[#sym.dots.h], stroke: none, name: <dots>),
+  node((3.5, 2), [], radius: 2pt, fill: coral, stroke: none, shape: circle, name: <tap-cn1>),
+  node((4, 2), [*$"FA"_(n-1)$*], width: 46pt, fill: teal-soft, stroke: 1.1pt + teal, inset: 7pt, name: <fan>),
+  node((5, 2), [], radius: 2pt, fill: coral, stroke: none, shape: circle, name: <tap-cn>),
+  node((6, 2), align(left)[$C_n$ #linebreak() #text(size: 7pt, fill: luma(100))[(carry out)]], stroke: none, name: <cn-out>),
+
+  node((0.83, 1.60), $A_0$, stroke: none, inset: 3pt, name: <a0>),
+  node((1.83, 1.60), $A_1$, stroke: none, inset: 3pt, name: <a1>),
+  node((3.74, 1.50), $A_(n-1)$, stroke: none, inset: 3pt, name: <an>),
+
+  edge(<a0>, (0.83, 1.79), "->", snap-to: (none, none)),
+  edge(<a1>, (1.83, 1.79), "->", snap-to: (none, none)),
+  edge(<an>, (3.83, 1.79), "->", snap-to: (none, none)),
+
+  edge(<x0>, <fa0>, "->"),
+  edge(<x1>, <fa1>, "->"),
+  edge(<xn>, <fan>, "->"),
+
+  edge(
+    <sub-in>, (0, 2), <fa0>, "->",
+    stroke: 1.1pt + brown,
+    corner-radius: 5pt,
+    label: text(fill: brown)[$C_0$],
+    label-pos: 0.78,
+    label-side: left,
+  ),
+
+  edge(<fa0>, <fa1>, "->", stroke: 0.95pt + teal, label: $C_1$, label-pos: 0.5, label-side: left, label-sep: 3pt),
+  edge(<fa1>, <dots>, "->", stroke: 0.95pt + teal, label: $C_2$, label-pos: 0.5, label-side: left, label-sep: 3pt),
+  edge(<dots>, <tap-cn1>, "-", stroke: 0.95pt + teal, label: $C_(n-1)$, label-pos: 0.55, label-side: left, label-sep: 3pt),
+  edge(<tap-cn1>, <fan>, "->", stroke: 0.95pt + teal),
+  edge(<fan>, <tap-cn>, "-", stroke: 0.95pt + teal, label: $C_n$, label-pos: 0.6, label-side: left, label-sep: 3pt),
+  edge(<tap-cn>, <cn-out>, "->", stroke: 1.1pt + teal),
+
+  node((1, 3), $S_0$, stroke: none, name: <s0>),
+  node((2, 3), $S_1$, stroke: none, name: <s1>),
+  node((4, 3), $S_(n-1)$, stroke: none, name: <sn>),
+
+  edge(<fa0>, <s0>, "->"),
+  edge(<fa1>, <s1>, "->"),
+  edge(<fan>, <sn>, "->"),
+
+  node((5, 4), text(fill: coral)[*XOR*], width: 38pt, fill: coral-soft, stroke: 1.3pt + coral, name: <ovf-xor>),
+  node(
+    (6, 4),
+    align(left)[#text(weight: "bold", fill: coral)[Overflow] #linebreak() #text(size: 7.5pt, fill: coral)[(signed)]],
+    stroke: none,
+    name: <ovf-out>,
+  ),
+
+  edge(
+    <tap-cn1>, (3.5, 4), <ovf-xor>, "->",
+    stroke: 1.1pt + coral,
+    corner-radius: 5pt,
+    label: text(size: 7.5pt, fill: coral)[$C_(n-1)$],
+    label-pos: 0.72,
+    label-side: left,
+  ),
+  edge(
+    <tap-cn>, <ovf-xor>, "->",
+    stroke: 1.1pt + coral,
+    label: text(size: 7.5pt, fill: coral)[$C_n$],
+    label-pos: 0.5,
+    label-side: right,
+  ),
+  edge(<ovf-xor>, <ovf-out>, "->", stroke: 1.2pt + coral),
+)
 #+END_SRC
 
 In this ripple-carry design, each full adder must wait for the carry from the bit to its right, giving worst-case propagation delay proportional to =n= full-adder stages (=O(n)=). For unsigned addition (=Sub= is =0=), =C_n= directly signals unsigned overflow; for signed operations, read =C_{n-1} XOR C_n=.
@@ -539,9 +1029,9 @@ Solve each exam-style problem under timed conditions before opening the solution
 
 #+BEGIN_SOLUTION
 - *Q1 (Binary to hex):* pad two leading zeros (=0010 1101 1011 0110=) to get =0x2DB6=.
-- *Q2 (8-bit two's complement):* signed ~-128 + 16 + 8 + 2 + 1 = -101~; unsigned =155=.
+- *Q2 (8-bit two's complement):* signed $-128 + 16 + 8 + 2 + 1 = -101$; unsigned =155=.
 - *Q3 (32-bit negative encoding):* ~-173 = 0xFFFFFF53~, ~-64 = 0xFFFFFFC0~.
-- *Q4 (Carry-in vs carry-out overflow):* sum =1011 (-5)=, ~C_in = 1~, ~C_out = 0~; signed overflow ~1 XOR 0 = 1~ (yes), unsigned overflow ~C_out = 0~ (no).
+- *Q4 (Carry-in vs carry-out overflow):* sum =1011 (-5)=, $"C_in" = 1$, $"C_out" = 0$; signed overflow ~1 XOR 0 = 1~ (yes), unsigned overflow $"C_out" = 0$ (no).
 - *Q5 (Binary fraction):* ~0.6875 = 11/16 = 8/16 + 2/16 + 1/16 = 0.1011_2~.
 - *Q6 (MIPS extension):* =addiu= sign-extends to =0xFFFFFFFF= (=-1=); =ori= zero-extends to =0x0000FFFF= (=65535=).
 #+END_SOLUTION
@@ -549,10 +1039,10 @@ Solve each exam-style problem under timed conditions before opening the solution
 * Common traps
 
 - *Grouping binary bits from left to right when converting to hex:* always group from the LSB (right to left) and pad leading zeros on the left.
-- *Treating carry-out ~C_n = 1~ as signed overflow:* =C_n= signals *unsigned* overflow; *signed* overflow is =C_{n-1} XOR C_n=.
+- *Treating carry-out $C_n = 1$ as signed overflow:* =C_n= signals *unsigned* overflow; *signed* overflow is =C_{n-1} XOR C_n=.
 - *Assuming =addiu= zero-extends its immediate:* =addiu= still sign-extends its 16-bit immediate; the =u= suppresses the signed overflow trap.
-- *Forgetting that =-INT_MIN= overflows:* in 32-bit two's complement, =-(-2^31)= wraps back to =-2^31= (=0x80000000=).
-- *Assuming =sra= matches C signed division on negative odd numbers:* =sra= floors toward negative infinity (~-5 >> 1 = -3~), while C truncates toward zero (~-5 / 2 = -2~).
+- *Forgetting that =-INT_MIN= overflows:* in 32-bit two's complement, $-(-2^31)$ wraps back to $-2^31$ (=0x80000000=).
+- *Assuming =sra= matches C signed division on negative odd numbers:* =sra= floors toward negative infinity (~-5 >> 1 = -3~), while C truncates toward zero ($-5 / 2 = -2$).
 
 * Sources
 

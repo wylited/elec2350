@@ -1,10 +1,103 @@
 #+TITLE: Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs
 #+SUBTITLE: Structural, data, and control hazards, forwarding equations, load-use interlocks, branch penalties, and Lab 4
 
+* What actually matters
+
+- *Data hazards and bypass priority:* EX-to-EX (=10=) and MEM-to-EX (=01=) forwarding resolve ALU-to-ALU dependencies without stalling the 5-stage pipeline from [[multicycle-and-pipelining]]; when both pipeline registers match the same nonzero destination register, the newer EX stage (=10=) strictly overrides MEM (=01=), and hardware never forwards for =$zero=.
+- *Load-use stalls cannot be forwarded away:* Because =lw= only returns memory data at the end of =MEM=, an immediately dependent instruction in =EX= always incurs a 1-cycle hardware bubble (freezing =PC= and =IF/ID= while zeroing =ID/EX= control signals) before =MEM -> EX= forwarding supplies the loaded value.
+- *Control hazards and CPI impact:* Every flushed wrong-path instruction or load-use bubble directly inflates effective CPI in [[performance-and-amdahl]], compounding with the cache miss stalls analyzed in [[memory-hierarchy-and-finals-gym]].
+
+#+CAPTION: EX-stage Forwarding Unit and 3:1 ALU input MUXes (EX hazard priority over MEM hazard).
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#show raw: set text(font: "DejaVu Sans Mono", size: 8pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+
+#stack(
+  spacing: 8pt,
+  diagram(
+    spacing: (26pt, 16pt),
+    node-stroke: 0.9pt,
+    edge-stroke: 0.9pt,
+
+    node((0, 0.2), align(left)[
+      #text(weight: "bold", fill: teal)[`00`: ID/EX Reg]\
+      #text(size: 8pt, fill: muted)[Register file `Rs`, `Rt`]
+    ], fill: teal-soft, stroke: 0.9pt + teal, corner-radius: 4pt, inset: 6pt),
+
+    node((0, 1.5), align(left)[
+      #text(weight: "bold", fill: coral)[`10`: EX/MEM.ALUOut]\
+      #text(size: 8pt, fill: coral)[EX hazard (highest priority)]
+    ], fill: coral-bg, stroke: 1.1pt + coral, corner-radius: 4pt, inset: 6pt),
+
+    node((0, 2.8), align(left)[
+      #text(weight: "bold", fill: brown)[`01`: MEM/WB.Result]\
+      #text(size: 8pt, fill: brown)[MEM hazard (lower priority)]
+    ], fill: brown-bg, stroke: 0.9pt + brown, corner-radius: 4pt, inset: 6pt),
+
+    node((2.1, 0.6), align(center)[
+      #text(weight: "bold", fill: teal)[3:1 MUX A]\
+      #text(size: 8pt, fill: muted)[`ForwardA`]
+    ], fill: teal-bg, stroke: 1pt + teal, corner-radius: 4pt, inset: 6pt, width: 66pt, height: 46pt),
+
+    node((2.1, 2.3), align(center)[
+      #text(weight: "bold", fill: teal)[3:1 MUX B]\
+      #text(size: 8pt, fill: muted)[`ForwardB`]
+    ], fill: teal-bg, stroke: 1pt + teal, corner-radius: 4pt, inset: 6pt, width: 66pt, height: 46pt),
+
+    node((3.7, 1.45), align(center)[
+      #text(weight: "bold", fill: teal)[ALU]\
+      #text(size: 8pt, fill: muted)[EX Stage]
+    ], fill: teal-bg, stroke: 1.2pt + teal, corner-radius: 4pt, inset: 8pt, width: 60pt, height: 44pt),
+
+    node((3.7, 3.0), align(center)[
+      #text(weight: "bold", fill: brown)[Forwarding Unit]\
+      #text(size: 8pt, fill: brown)[Checks `RegWrite = 1`, `Rd != 0`]
+    ], fill: brown-bg, stroke: 1pt + brown, corner-radius: 4pt, inset: 6pt),
+
+    edge((0, 0.2), (2.1, 0.6), "->", stroke: 0.9pt + teal, label: text(size: 8pt, fill: teal)[`00`], label-pos: 0.30, label-side: left),
+    edge((0, 0.2), (2.1, 2.3), "->", stroke: 0.7pt + teal, label: text(size: 8pt, fill: teal)[`00`], label-pos: 0.85, label-side: left),
+
+    edge((0, 1.5), (2.1, 0.6), "->", stroke: 1.1pt + coral, label: text(size: 8pt, weight: "bold", fill: coral)[`10`], label-pos: 0.30, label-side: left),
+    edge((0, 1.5), (2.1, 2.3), "->", stroke: 1.1pt + coral, label: text(size: 8pt, weight: "bold", fill: coral)[`10`], label-pos: 0.30, label-side: right),
+
+    edge((0, 2.8), (2.1, 0.6), "->", stroke: 0.7pt + brown, label: text(size: 8pt, fill: brown)[`01`], label-pos: 0.30, label-side: right),
+    edge((0, 2.8), (2.1, 2.3), "->", stroke: 0.9pt + brown, label: text(size: 8pt, fill: brown)[`01`], label-pos: 0.55, label-side: left),
+
+    edge((2.1, 0.6), (3.7, 1.45), "->", stroke: 1pt + teal, label: text(size: 8pt, fill: teal)[SrcA]),
+    edge((2.1, 2.3), (3.7, 1.45), "->", stroke: 1pt + teal, label: text(size: 8pt, fill: teal)[SrcB], label-side: right),
+
+    edge((3.15, 2.62), (3.15, 1.38), (2.1, 1.38), (2.1, 0.6), "-->", stroke: 0.9pt + brown),
+    edge((3.1, 2.7), (2.9, 2.7), (2.9, 2.95), (2.1, 2.95), (2.1, 2.3), "-->", stroke: 0.9pt + brown),
+    node((2.5, 1.58), text(size: 8pt, fill: brown)[`ForwardA`], shape: rect, fill: none, stroke: none, inset: 1pt, layer: 1),
+    node((2.45, 3.16), text(size: 8pt, fill: brown)[`ForwardB`], shape: rect, fill: none, stroke: none, inset: 1pt, layer: 1),
+  ),
+  block(
+    fill: coral-bg,
+    stroke: 0.8pt + coral,
+    radius: 4pt,
+    inset: (x: 8pt, y: 5pt),
+  )[
+    #text(weight: "bold", fill: coral)[Priority rule:]
+    `EX` (`10`) strictly overrides `MEM` (`01`) when both stages write the same nonzero `Rd`.
+  ]
+)
+#+END_SRC
+
 * Structural hazards and hardware fixes
 
 A 5-stage MIPS pipeline (=IF=, =ID=, =EX=, =MEM=, =WB=)
-overlaps up to five instructions for ideal ~CPI = 1~. A
+overlaps up to five instructions for ideal $"CPI" = 1$. A
 *structural hazard* occurs when two instructions in different
 stages need the same physical hardware unit during the same
 clock cycle.
@@ -43,20 +136,91 @@ ALU results directly from pipeline registers =EX/MEM= and
 =ForwardB= for =rt=).
 
 #+NAME: forwarding-bypass-diagram
-#+BEGIN_SRC diagram
-                    +------------------------------------------+
-                    |              EX/MEM (10)                 |
-                    v                                          |
-  ID/EX.Rs --(00)->+-----+                                     |
-  MEM/WB  --(01)-> | Mux |--> ALU SrcA --+                     |
-  EX/MEM  --(10)-> |  A  |               |   +-----+   +-----+ | +-----+
-                   +-----+               +-->| ALU |-->|EX/  |-+>|MEM/ |
-  ID/EX.Rt --(00)->+-----+               +-->|     |   |MEM  |   |WB   |
-  MEM/WB  --(01)-> | Mux |--> ALU SrcB --+   +-----+   +-----+   +--+--+
-  EX/MEM  --(10)-> |  B  |                                          |
-                   +-----+                                          |
-                    ^                                               |
-                    +------------------ MEM/WB (01) ----------------+
+#+CAPTION: EX-stage forwarding bypass paths from EX/MEM (=10=, EX hazard) and MEM/WB (=01=, MEM hazard) to ALU inputs Mux A and Mux B.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/cetz:0.5.2"
+
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let teal-tint = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-fill = luma(245)
+#let ink = luma(35)
+#let mono = "DejaVu Sans Mono"
+
+#cetz.canvas(length: 1pt, {
+  import cetz.draw: *
+
+  set-style(stroke: 0.9pt + gray-stroke, fill: none)
+
+  let cell(x, y, w, h, body, fill: gray-fill, stroke: 0.9pt + gray-stroke) = {
+    rect((x, y), (x + w, y + h), radius: 4pt, fill: fill, stroke: stroke)
+    content((x + w / 2, y + h / 2), body)
+  }
+  let tag(x, y, s, c, anchor: "center") = content(
+    (x, y),
+    anchor: anchor,
+    text(s, font: mono, size: 8pt, weight: "bold", fill: c),
+  )
+  let wire(pts, stroke: 0.9pt + gray-stroke, head: none) = line(
+    ..pts,
+    stroke: stroke,
+    mark: if head == none { none } else { (end: head) },
+  )
+
+  cell(0, 40, 46, 96, align(center)[*ID/EX* \ #text(size: 8pt, fill: warm)[Rs, Rt]], fill: warm-soft, stroke: 1.1pt + warm)
+  rect((88, 116), (154, 152), radius: 4pt, fill: gray-fill, stroke: 0.9pt + gray-stroke)
+  content((121, 139), text(weight: "bold")[Mux A])
+  content((121, 129), text(size: 8pt, fill: luma(85))[ForwardA])
+  rect((88, 24), (154, 60), radius: 4pt, fill: gray-fill, stroke: 0.9pt + gray-stroke)
+  content((121, 47), text(weight: "bold")[Mux B])
+  content((121, 37), text(size: 8pt, fill: luma(85))[ForwardB])
+  cell(190, 64, 56, 48, align(center)[*ALU* \ #text(size: 8pt, fill: teal)[EX Stage]], fill: teal-tint, stroke: 1.2pt + teal)
+  cell(282, 40, 48, 96, align(center)[*EX/MEM* \ #text(size: 8pt, fill: warm)[ALUOut]], fill: warm-soft, stroke: 1.1pt + warm)
+  cell(366, 40, 48, 96, align(center)[*MEM/WB* \ #text(size: 8pt, fill: warm)[WBData]], fill: warm-soft, stroke: 1.1pt + warm)
+
+  // RF operands (00) into both muxes
+  wire(((46, 88), (56, 88)))
+  wire(((56, 88), (56, 136), (88, 136)), head: ">")
+  wire(((56, 88), (56, 40), (88, 40)), head: ">")
+  circle((56, 88), radius: 1.4pt, fill: gray-stroke, stroke: none)
+  tag(79, 143, "00", luma(85), anchor: "south")
+  tag(79, 33, "00", luma(85), anchor: "north")
+
+  // mux outputs into the ALU
+  wire(((154, 134), (174, 134), (174, 108), (190, 108)), stroke: 1.1pt + ink, head: ">")
+  wire(((154, 42), (174, 42), (174, 68), (190, 68)), stroke: 1.1pt + ink, head: ">")
+  content((162, 140), anchor: "south-west", text(size: 8pt, fill: teal)[SrcA])
+  content((162, 36), anchor: "north-west", text(size: 8pt, fill: teal)[SrcB])
+
+  // pipeline-register chain
+  wire(((246, 88), (282, 88)), stroke: 1.1pt + ink, head: ">")
+  wire(((330, 88), (366, 88)), stroke: 1.1pt + ink, head: ">")
+
+  // EX hazard rail (10): EX/MEM -> Mux A and Mux B
+  wire(((306, 136), (306, 164), (68, 164), (68, 50), (88, 50)), stroke: 1.4pt + teal, head: ">")
+  wire(((121, 164), (121, 152)), stroke: 1.4pt + teal, head: ">")
+  circle((121, 164), radius: 1.6pt, fill: teal, stroke: none)
+  tag(70, 100, "10", teal, anchor: "west")
+
+  // MEM hazard rail (01): MEM/WB -> Mux B and Mux A
+  wire(((390, 40), (390, 8), (121, 8), (121, 24)), stroke: (paint: coral, thickness: 1.2pt, dash: "dashed"), head: ">")
+  wire(((390, 8), (180, 8), (180, 104), (121, 104), (121, 116)), stroke: (paint: coral, thickness: 1.2pt, dash: "dashed"), head: ">")
+  circle((180, 8), radius: 1.4pt, fill: coral, stroke: none)
+  tag(148, 100, "01", coral, anchor: "north")
+
+  rect((152, 154), (306, 174), radius: 3pt, fill: teal-soft, stroke: 0.8pt + teal)
+  content((229, 164), text(size: 8pt, fill: teal, weight: "bold")[EX hazard (10): EX/MEM #sym.arrow.r EX])
+  rect((196, -2), (352, 18), radius: 3pt, fill: coral-soft, stroke: 0.8pt + coral)
+  content((274, 8), text(size: 8pt, fill: coral, weight: "bold")[MEM hazard (01): MEM/WB #sym.arrow.r EX])
+})
 #+END_SRC
 
 ** Exact Forwarding Unit equations
@@ -115,6 +279,73 @@ Three guards in these equations are non-negotiable on exams:
 
 * Load-use hazard and the Hazard Detection Unit
 
+#+CAPTION: 9-cycle pipeline timing table for a load-use hazard showing the 1-cycle stall bubble in Cycle 4 and MEM-to-EX forwarding into Cycle 5.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#show raw: set text(font: "DejaVu Sans Mono", size: 8pt)
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let teal-soft = rgb("#F2F8F6")
+#let brown = rgb("#8A5A44")
+#let brown-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-bg = rgb("#FDF3F0")
+#let muted = luma(130)
+
+#let stg(txt, bg: teal-soft, fg: teal, bold: false) = table.cell(
+  fill: bg,
+  align: center + horizon,
+  text(fill: fg, weight: if bold { "bold" } else { "regular" })[#txt],
+)
+
+#stack(
+  spacing: 7pt,
+  table(
+    columns: (auto, 30pt, 30pt, 30pt, 34pt, 34pt, 30pt, 30pt, 30pt, 30pt),
+    align: (left + horizon, ..((center + horizon,) * 9)),
+    stroke: 0.5pt + muted,
+    inset: (x: 4pt, y: 5pt),
+    table.header(
+      table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[Instruction]),
+      ..range(1, 10).map(c => table.cell(fill: brown-bg, text(weight: "bold", fill: brown)[C#c])),
+    ),
+    text("lw $t0, 0($s0)", font: "DejaVu Sans Mono", size: 8.5pt),
+    stg[IF], stg[ID], stg[EX],
+    stg([MEM], bg: teal-bg, fg: teal, bold: true),
+    stg[WB], [], [], [], [],
+
+    text("add $t1, $t0, $t2", font: "DejaVu Sans Mono", size: 8.5pt),
+    [], stg[IF], stg[ID],
+    stg([stall], bg: coral-bg, fg: coral, bold: true),
+    stg([EX], bg: teal-bg, fg: teal, bold: true),
+    stg[MEM], stg[WB], [], [],
+
+    text("sub $t3, $t4, $t5", font: "DejaVu Sans Mono", size: 8.5pt),
+    [], [], stg[IF],
+    stg([IF\*], bg: brown-bg, fg: brown),
+    stg[ID], stg[EX], stg[MEM], stg[WB], [],
+
+    text("sw $t3, 4($s0)", font: "DejaVu Sans Mono", size: 8.5pt),
+    [], [], [], [],
+    stg[IF], stg[ID], stg[EX], stg[MEM], stg[WB],
+  ),
+  stack(
+    dir: ttb,
+    spacing: 5pt,
+    block(fill: coral-bg, stroke: 0.8pt + coral, radius: 4pt, inset: (x: 7pt, y: 5pt))[
+      #text(weight: "bold", fill: coral)[C4 `stall` bubble:]
+      Freeze `PC` and `IF/ID` (`IF*`), zero `ID/EX` control lines.
+    ],
+    block(fill: teal-bg, stroke: 0.8pt + teal, radius: 4pt, inset: (x: 7pt, y: 5pt))[
+      #text(weight: "bold", fill: teal)[C4 MEM $->$ C5 EX:]
+      Forward `MEM/WB.MemData` (`$t0`) into `add` ALU (`ForwardA = 01`).
+    ],
+  )
+)
+#+END_SRC
+
 Forwarding alone cannot solve a *load-use hazard*, where =lw=
 is immediately followed by an instruction reading the loaded
 register. =lw= produces its data at the end of =MEM= (Cycle
@@ -146,15 +377,103 @@ When the HDU fires, three actions happen together:
   =nop= bubble.
 
 #+NAME: load-use-bubble-diagram
-#+BEGIN_SRC diagram
-  Cycle:   C1     C2     C3     C4     C5     C6     C7
-  lw   : [ IF ] [ ID ] [ EX ] [MEM ] [ WB ]
-                                 |
-                                 +--- MEM/WB -> EX (01) ---+
-                                                           v
-  sub  :        [ IF ] [ ID ] [ *  ] [ EX ] [MEM ] [ WB ]
-  next :               [ IF ] [ IF ] [ ID ] [ EX ] [MEM ]
-                              (held)
+#+CAPTION: 7-cycle load-use hazard timeline showing a 1-cycle stall bubble on =sub=, held fetch on =next=, and MEM/WB to EX (=01=) forwarding from C4 to C5.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#set text(size: 8.5pt)
+#show raw: set text(font: "DejaVu Sans Mono", size: 8pt)
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let teal-tint = rgb("#F2F8F6")
+#let warm = rgb("#8A5A44")
+#let warm-soft = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+#let gray-stroke = luma(140)
+#let gray-fill = luma(245)
+#let ink = luma(35)
+
+#let stage(pos, label, name: none, fill: teal-tint, stroke: 0.8pt + teal, text-fill: ink) = node(
+  pos,
+  text(fill: text-fill, weight: "medium", label),
+  name: name,
+  shape: rect,
+  fill: fill,
+  stroke: stroke,
+  corner-radius: 3pt,
+  width: 44pt,
+  height: 22pt,
+)
+
+#stack(
+  dir: ttb,
+  spacing: 8pt,
+  diagram(
+    spacing: (7pt, 16pt),
+    label-size: 8pt,
+
+    node((0, 0), [*Instruction*], shape: rect, fill: gray-fill, stroke: 0.7pt + gray-stroke, corner-radius: 3pt, width: 102pt, height: 20pt),
+    ..range(1, 8).map(c => node(
+      (c, 0),
+      [*C#c*],
+      shape: rect,
+      fill: gray-fill,
+      stroke: 0.7pt + gray-stroke,
+      corner-radius: 3pt,
+      width: 44pt,
+      height: 20pt,
+    )),
+
+    node((0, 1), align(left)[*lw* #text("$s0, 0($t0)", size: 8pt, font: "DejaVu Sans Mono", fill: luma(85))], shape: rect, fill: white, stroke: 0.6pt + gray-stroke, corner-radius: 3pt, width: 102pt, height: 22pt),
+    stage((1, 1), [IF]),
+    stage((2, 1), [ID]),
+    stage((3, 1), [EX]),
+    stage((4, 1), [*MEM*], name: <lw-mem>, fill: teal-soft, stroke: 1.4pt + teal, text-fill: teal),
+    stage((5, 1), [WB]),
+
+    node((0, 2), align(left)[*sub* #text("$t2, $s0, $t1", size: 8pt, font: "DejaVu Sans Mono", fill: luma(85))], shape: rect, fill: white, stroke: 0.6pt + gray-stroke, corner-radius: 3pt, width: 102pt, height: 22pt),
+    stage((2, 2), [IF]),
+    stage((3, 2), [ID]),
+    stage((4, 2), [#strong[stall \*]], name: <stall>, fill: coral-soft, stroke: 1.4pt + coral, text-fill: coral),
+    stage((5, 2), [*EX*], name: <sub-ex>, fill: teal-soft, stroke: 1.4pt + teal, text-fill: teal),
+    stage((6, 2), [MEM]),
+    stage((7, 2), [WB]),
+
+    node((0, 3), align(left)[*next* #text("and ...", size: 8pt, font: "DejaVu Sans Mono", fill: luma(85))], shape: rect, fill: white, stroke: 0.6pt + gray-stroke, corner-radius: 3pt, width: 102pt, height: 22pt),
+    stage((3, 3), [IF]),
+    stage((4, 3), [held], fill: warm-soft, stroke: (paint: warm, thickness: 1pt, dash: "dashed"), text-fill: warm),
+    stage((5, 3), [ID]),
+    stage((6, 3), [EX]),
+    stage((7, 3), [MEM]),
+
+    edge(
+      <lw-mem>,
+      (5, 1.55),
+      <sub-ex>,
+      "-|>",
+      stroke: 1.1pt + teal,
+    ),
+    node((4.55, 1.5), [#text(fill: teal, weight: "bold")[01]], shape: rect, fill: none, stroke: none, inset: 1pt),
+  ),
+  align(
+    center,
+    box(
+      width: 440pt,
+      fill: teal-soft,
+      stroke: 0.9pt + teal,
+      radius: 4pt,
+      inset: (x: 10pt, y: 5pt),
+      [
+        #set align(left)
+        #text(fill: teal, weight: "bold")[MEM/WB #sym.arrow.r EX (01) Forward (C4 #sym.arrow.r C5):]
+        #text(fill: ink)[ 1-cycle coral bubble (#text(fill: coral, weight: "bold")[stall \*]) delays `sub` EX to C5 while `next` is held in IF so loaded data forwards cleanly from `lw` MEM.]
+      ],
+    ),
+  ),
+)
 #+END_SRC
 
 Next cycle, =lw= enters =MEM/WB= while the consumer enters
@@ -185,15 +504,15 @@ stalls:
 
 | Inst | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 |
 |------+----+----+----+----+----+----+----+----+----+-----+-----|
-| I1 lw $t0 | IF | ID | EX | MEM | WB |  |  |  |  |  |  |
-| I2 sub $t1 |  | IF | ID | * | EX | MEM | WB |  |  |  |  |
-| I3 add $t0 |  |  | IF | IF | ID | EX | MEM | WB |  |  |  |
-| I4 add $t2 |  |  |  |  | IF | ID | EX | MEM | WB |  |  |
-| I5 sub $t3 |  |  |  |  |  | IF | ID | EX | MEM | WB |  |
-| I6 sw $s7 |  |  |  |  |  |  | IF | ID | EX | MEM | WB |
+| =I1 lw $t0= | IF | ID | EX | MEM | WB |  |  |  |  |  |  |
+| =I2 sub $t1= |  | IF | ID | * | EX | MEM | WB |  |  |  |  |
+| =I3 add $t0= |  |  | IF | IF | ID | EX | MEM | WB |  |  |  |
+| =I4 add $t2= |  |  |  |  | IF | ID | EX | MEM | WB |  |  |
+| =I5 sub $t3= |  |  |  |  |  | IF | ID | EX | MEM | WB |  |
+| =I6 sw $s7= |  |  |  |  |  |  | IF | ID | EX | MEM | WB |
 
 All 6 instructions finish in *11 cycles*
-(~5 + (6 - 1) + 1 = 11~), giving ~CPI = 11 / 6 = 1.83~. In
+($5 + (6 - 1) + 1 = 11$), giving $"CPI" = 11 / 6 = 1.83$. In
 Cycle 5, =I2= reads =$t0= via =MEM/WB -> EX=
 (~ForwardA = 01~); in Cycles 7 and 9, =I4= and =I6= read =$t0=
 and =$t3= via =EX/MEM -> EX= (=10=).
@@ -207,7 +526,7 @@ because it overwrites =$t0= before =I2= reads it. Moving =I5=
 (=sub $t3, $s5, $s6=) between =I1= and =I2= is *legal* because
 =$t3=, =$s5=, and =$s6= do not touch =$t0= or =$t1=. With =I5=
 in the delay slot, the 6 instructions finish in *10 cycles*
-(~CPI = 1.67~) with 0 stalls.
+($"CPI" = 1.67$) with 0 stalls.
 
 ** Part (c): NOP-only pipeline without forwarding
 
@@ -231,10 +550,10 @@ I5: sub $t3, $s5, $s6   # WB in C13
 I6: sw  $s7, 80($t3)    # ID in C13, WB in C16
 #+END_SRC
 
-The expanded code fetches ~6 + 6 = 12~ instructions and
-finishes in ~5 + 12 - 1 = 16~ cycles. Effective
-~CPI = 16 / 6 = 2.67~ (over useful instructions), so
-forwarding yields a ~16 / 11 = 1.45x~ speedup.
+The expanded code fetches $6 + 6 = 12$ instructions and
+finishes in $5 + 12 - 1 = 16$ cycles. Effective
+$"CPI" = 16 / 6 = 2.67$ (over useful instructions), so
+forwarding yields a $16 / 11 = 1.45 "x"$ speedup.
 
 ** Runnable example: HW2 Q2 sequence
 
@@ -386,28 +705,66 @@ outcomes:
   loop (exit).
 
 #+NAME: bht-2bit-diagram
-#+BEGIN_SRC diagram
-       NT                   NT                   NT
-  +--------+           +--------+           +--------+           +--------+
-  | 00 SNT |<----------| 01 WNT |<----------| 10 WT  |<----------| 11 ST  |
-  | (pred  |---------->| (pred  |---------->| (pred  |---------->| (pred  |
-  |  NT)   |     T     |  NT)   |     T     |   T)   |     T     |   T)   |
-  +--------+           +--------+           +--------+           +--------+
-    ^  |                                                           ^  |
-    +--+ NT                                                        +--+ T
+#+CAPTION: 4-state 2-bit saturating Branch History Table (BHT) predictor FSM with Taken (=T=) transitions right and Not Taken (=NT=) transitions left.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/cetz:0.5.2"
+
+#set text(size: 8.5pt)
+
+#let teal = rgb("#1A9988")
+#let teal-soft = rgb("#E6F4F1")
+#let coral = rgb("#C2553F")
+#let coral-soft = rgb("#FDF3F0")
+
+#cetz.canvas(length: 1pt, {
+  import cetz.draw: *
+
+  set-style(fill: none)
+
+  let state(x, title, pred, c, bg) = {
+    rect((x, 40), (x + 74, 80), radius: 5pt, fill: bg, stroke: 1.2pt + c)
+    content((x + 37, 66), text(weight: "bold")[#title])
+    content((x + 37, 52), text(size: 8pt, fill: c)[#pred])
+  }
+
+  state(0, "00 SNT", "(Pred NT)", coral, coral-soft)
+  state(104, "01 WNT", "(Pred NT)", coral, coral-soft)
+  state(208, "10 WT", "(Pred T)", teal, teal-soft)
+  state(312, "11 ST", "(Pred T)", teal, teal-soft)
+
+  let tstep(x1, x2) = {
+    line((x1 + 74, 80), (x1 + 74, 94), (x2 + 37, 94), (x2 + 37, 80), stroke: 1.2pt + teal, mark: (end: ">"))
+    content(((x1 + x2 + 111) / 2, 98), anchor: "south", text(weight: "bold", fill: teal)[T])
+  }
+  let ntstep(x1, x2) = {
+    line((x1, 40), (x1, 26), (x2 + 37, 26), (x2 + 37, 40), stroke: 1.2pt + coral, mark: (end: ">"))
+    content(((x1 + x2 + 37) / 2, 22), anchor: "north", text(weight: "bold", fill: coral)[NT])
+  }
+
+  tstep(37, 141)
+  tstep(141, 245)
+  tstep(245, 349)
+
+  ntstep(141, 37)
+  ntstep(245, 141)
+  ntstep(349, 245)
+
+  line((0, 70), (-24, 70), (-24, 50), (0, 50), stroke: 1.2pt + coral, mark: (end: ">"))
+  content((-12, 60), text(weight: "bold", fill: coral)[NT])
+  line((386, 70), (410, 70), (410, 50), (386, 50), stroke: 1.2pt + teal, mark: (end: ">"))
+  content((398, 60), text(weight: "bold", fill: teal)[T])
+})
 #+END_SRC
 
 Combine load-use and branch penalties in the effective CPI
 formula:
 
-#+NAME: effective-cpi-formula
-#+BEGIN_SRC text
-CPI_eff = 1 + (load_use_freq * 1) + (branch_freq * mispredict_rate * branch_penalty)
-#+END_SRC
+$$ "CPI"_"eff" = 1 + ("f_""load-use" times 1) + (f_"branch" times p_"mispredict" times "Penalty"_"branch") $$
 
 For 5% load-use stalls and 20% branches with 15% misprediction
 and a 1-cycle penalty,
-~CPI_eff = 1 + 0.05 + (0.20 * 0.15 * 1) = 1.08~.
+$"CPI"_"eff" = 1 + 0.05 + (0.20 times 0.15 times 1) = 1.08$.
 
 ** Precise exceptions in a pipeline
 
@@ -442,7 +799,7 @@ CPUs:
 - *Q1:* ~ForwardA = 10~ (=EX/MEM -> EX=), ~ForwardB = 00~ (=ID/EX=).
 - *Q2:* =EX/MEM= (=10=), because the =!(...)= guard blocks stale =MEM/WB= (=01=).
 - *Q3:* 2 stalls (=MEM/WB -> ID=).
-- *Q4:* ~load_use = 0.10~, so ~CPI_eff = 1 + 0.10 + (0.15 * 0.20 * 2) = 1.16~.
+- *Q4:* $"load"_"use" = 0.10$, so $"CPI"_"eff" = 1 + 0.10 + (0.15 times 0.20 times 2) = 1.16$.
 - *Q5:* 1-bit mispredicts 2 per loop (200 total, 60% accuracy); 2-bit mispredicts 1 per loop on exit (100 total, 80% accuracy).
 - *Q6:* =I3= overwrites =$t0= before =I2= reads it (violating WAR), whereas =I5= has no register overlap with =I1= or =I2=.
 - *Q7:* 3 =nop= instructions (matching =pipeline-no-hazard-detection.cpu=).

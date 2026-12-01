@@ -3,6 +3,12 @@
 
 A MIPS processor has one register file shared by every function in your program. Without a discipline for passing arguments, returning values, and backing up registers in memory, any function call would destroy the state of its caller. This guide covers the MIPS32 calling convention, the downward-growing stack, frame pointers, multi-argument and local-array frames, nested calls, single and double recursion, and tail-call optimization tested in ELEC2350.
 
+* What actually matters
+
+- *The stack grows downward on word boundaries:* MIPS procedures decrement =$sp= to reserve frame space for saved registers and local arrays, keeping every word-aligned slot on a 4-byte boundary (see [[memory-alignment-and-endianness]]).
+- *Caller-saved vs. callee-saved is a strict contract:* =jal= overwrites =$ra= and jumps to the callee ([[machine-code-and-addressing]]), so callers preserve live =$t0=-=$t9= and =$a0=-=$a3= across calls while callees push and pop =$s0=-=$s7= and =$ra= in their prologue and epilogue.
+- *Recursion is just stacked activation frames:* Nested calls like =fact(n)= work because each invocation allocates its own frame with its own =$a0= and =$ra=, turning control-flow branches ([[control-flow-and-c-translation]]) into a LIFO unwind chain.
+
 * The six-step procedure call protocol
 
 Every procedure call in MIPS follows the same six-step handoff between caller and callee.
@@ -74,34 +80,149 @@ When a procedure changes =$sp= dynamically mid-body (for example, pushing extra 
 - In the epilogue, restore =$sp= and the caller's old =$fp= before =jr $ra=.
 
 #+NAME: activation-record-diagram
-#+BEGIN_SRC diagram
-High address
-  +----------------------------------------+
-  |  Caller's 6th argument (a5)            |  +8($fp)  (above callee frame)
-  +----------------------------------------+
-  |  Caller's 5th argument (a4)            |  +4($fp)
-  +----------------------------------------+ <-- $fp (fixed frame base)
-  |  Saved $ra   (return address)          |   0($fp)  or  28($sp)
-  +----------------------------------------+
-  |  Saved $fp   (caller's old $fp)        |  -4($fp)  or  24($sp)
-  +----------------------------------------+
-  |  Saved $s0   (callee-saved register)   |  -8($fp)  or  20($sp)
-  +----------------------------------------+
-  |  Saved $s1   (callee-saved register)   | -12($fp)  or  16($sp)
-  +----------------------------------------+
-  |  Local array buf[3]                    | -16($fp)  or  12($sp)
-  |  Local array buf[2]                    | -20($fp)  or   8($sp)
-  |  Local array buf[1]                    | -24($fp)  or   4($sp)
-  |  Local array buf[0]  (&buf[0] = $sp)   | -28($fp)  or   0($sp)
-  +----------------------------------------+ <-- $sp (last occupied word)
-  |  Free stack space (grows downward)     |
-  v                                        v
-Low address
+#+NAME: fig-mips-stack-frame
+#+CAPTION: Downward-growing MIPS stack frame with explicit byte offsets from $sp.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let cell(w, h, fill-col, stroke-col, body) = rect(
+  width: w,
+  height: h,
+  fill: fill-col,
+  stroke: 0.9pt + stroke-col,
+  radius: 3pt,
+  inset: 5pt,
+  align(center + horizon, body),
+)
+
+#grid(
+  columns: (62pt, 165pt, 133pt),
+  column-gutter: 8pt,
+  row-gutter: 3pt,
+  align: (right + horizon, center + horizon, left + horizon),
+
+  // Header row
+  text(fill: luma(130), size: 8pt)[*Address / Offset*],
+  text(fill: rgb("#1A9988"), size: 8pt)[*High Address (`0x7fffeffc`)*],
+  text(fill: luma(130), size: 8pt)[*Role in Frame*],
+
+  // Caller args 5+
+  [`+12($sp)`],
+  cell(165pt, 26pt, rgb("#FAF6F2"), rgb("#8A5A44"))[
+    *Caller's Args 5+* (in caller frame)
+  ],
+  text(fill: rgb("#8A5A44"))[Passed on stack beyond `$a0`-`$a3`],
+
+  // Saved $ra
+  [`+8($sp)`],
+  cell(165pt, 26pt, rgb("#FDF3F0"), rgb("#C2553F"))[
+    *Saved #text("$ra", font: "DejaVu Sans Mono", weight: "bold")* (4 bytes)
+  ],
+  text(fill: rgb("#C2553F"))[Return address (for non-leaf callee)],
+
+  // Saved $s0..$s7
+  [`+4($sp)`],
+  cell(165pt, 30pt, rgb("#E6F4F1"), rgb("#1A9988"))[
+    *Saved #text("$s0", font: "DejaVu Sans Mono", weight: "bold")..#text("$s7", font: "DejaVu Sans Mono", weight: "bold")* (callee-saved)
+  ],
+  text(fill: rgb("#1A9988"))[Restored in epilogue before `jr $ra`],
+
+  // Local arrays
+  text(fill: rgb("#1A9988"))[#text("0($sp)", font: "DejaVu Sans Mono", weight: "bold")],
+  cell(165pt, 30pt, rgb("#F2F8F6"), rgb("#1A9988"))[
+    *Local Arrays & Spilled Vars*
+  ],
+  text(fill: rgb("#1A9988"))[*#text("← $sp", font: "DejaVu Sans Mono", weight: "bold") points here* (frame bottom)],
+
+  // Free stack space
+  text(fill: luma(130))[Low addr],
+  rect(
+    width: 165pt,
+    height: 22pt,
+    fill: white,
+    stroke: (paint: luma(130), thickness: 0.7pt, dash: "dashed"),
+    radius: 3pt,
+    align(center + horizon, text(fill: luma(130))[Free stack space (grows downward ↓)]),
+  ),
+  text(fill: luma(130))[Allocated via `addi $sp, $sp, -N`],
+)
 #+END_SRC
 
 Each active procedure owns one contiguous block between its caller's =$sp= and its own =$sp=. That block is its *stack frame* (or *activation record*).
 
 * Register contract: caller-saved vs callee-saved
+
+#+NAME: fig-caller-callee-contract
+#+CAPTION: MIPS register preservation contract split across the procedure call boundary.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+
+#diagram(
+  spacing: (12pt, 32pt),
+  node-corner-radius: 4pt,
+  edge-stroke: 0.9pt + luma(130),
+
+  node((1, 0),
+    [*Procedure Call Boundary*\ `jal target` / `jr $ra`],
+    fill: rgb("#F2F8F6"),
+    stroke: 1pt + rgb("#1A9988"),
+    width: 138pt,
+    name: <boundary>,
+  ),
+
+  node((0, 1),
+    [
+      #text(fill: rgb("#C2553F"))[*Caller-Saved (Volatile)*] \
+      `$t0`-`$t9`, `$a0`-`$a3`, `$v0`-`$v1`
+    ],
+    fill: rgb("#FDF3F0"),
+    stroke: 1pt + rgb("#C2553F"),
+    width: 155pt,
+    name: <caller-regs>,
+  ),
+
+  node((2, 1),
+    [
+      #text(fill: rgb("#1A9988"))[*Callee-Saved (Preserved)*] \
+      `$s0`-`$s7`, `$ra`, `$sp`, `$fp`
+    ],
+    fill: rgb("#E6F4F1"),
+    stroke: 1pt + rgb("#1A9988"),
+    width: 155pt,
+    name: <callee-regs>,
+  ),
+
+  node((0, 2),
+    [
+      *Caller's Responsibility* \
+      Save on stack *before* `jal` if needed after return; callee may freely overwrite.
+    ],
+    fill: rgb("#FAF6F2"),
+    stroke: 0.8pt + rgb("#8A5A44"),
+    width: 155pt,
+    name: <caller-job>,
+  ),
+
+  node((2, 2),
+    [
+      *Callee's Responsibility* \
+      Save in *prologue* (`sw`) and restore in *epilogue* (`lw`) before `jr $ra`.
+    ],
+    fill: rgb("#F2F8F6"),
+    stroke: 0.8pt + rgb("#1A9988"),
+    width: 155pt,
+    name: <callee-job>,
+  ),
+
+  edge(<boundary>, <caller-regs>, "->", stroke: 0.9pt + rgb("#C2553F"), label: text(fill: rgb("#C2553F"), size: 8pt)[may clobber], label-side: right),
+  edge(<boundary>, <callee-regs>, "->", stroke: 0.9pt + rgb("#1A9988"), label: text(fill: rgb("#1A9988"), size: 8pt)[must preserve], label-side: left),
+  edge(<caller-regs>, <caller-job>, "->", stroke: 0.9pt + rgb("#8A5A44")),
+  edge(<callee-regs>, <callee-job>, "->", stroke: 0.9pt + rgb("#1A9988")),
+)
+#+END_SRC
 
 Saving all 32 registers on every call would flood memory with useless traffic. MIPS splits registers into two groups so each side saves only what it actually needs.
 
@@ -341,7 +462,7 @@ Recursion requires no special hardware support in MIPS. A recursive function is 
 
 ** Tracing =fact(3)= across calls and unwind
 
-Consider recursive factorial with base case =n < 1= returning =1=:
+Consider recursive factorial with base case $n < 1$ returning =1=:
 
 #+BEGIN_SRC text
 int fact(int n) {
@@ -367,16 +488,110 @@ Each call allocates 8 bytes: =4($sp)= stores =$ra= and =0($sp)= stores =$a0=. As
 At peak depth (inside =fact(0)=), four 8-byte frames occupy 32 contiguous bytes of the stack:
 
 #+NAME: fact-stack-diagram
-#+BEGIN_SRC diagram
-  0x7fffeffc  +-----------------------+ <-- $sp in main
-              | RA_main | a0 = 3      |  frame 1: fact(3)
-  0x7fffeff4  +-----------------------+
-              | RA_rec  | a0 = 2      |  frame 2: fact(2)
-  0x7fffefec  +-----------------------+
-              | RA_rec  | a0 = 1      |  frame 3: fact(1)
-  0x7fffefe4  +-----------------------+
-              | RA_rec  | a0 = 0      |  frame 4: fact(0)
-  0x7fffefdc  +-----------------------+ <-- $sp at peak depth
+#+NAME: fig-factorial-stack-trace
+#+CAPTION: Stack growth for fact(3) -> fact(2) -> fact(1) from 0x7fffeffc and LIFO unwind returning 1 -> 2 -> 6.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#set text(size: 8.5pt)
+
+#let frame(title, addr, body, fill-col, stroke-col) = rect(
+  width: 190pt,
+  fill: fill-col,
+  stroke: 0.9pt + stroke-col,
+  radius: 4pt,
+  inset: 6pt,
+  stack(
+    dir: ttb,
+    spacing: 4pt,
+    grid(
+      columns: (92pt, 78pt),
+      column-gutter: 8pt,
+      align: (left, right),
+      text(fill: stroke-col)[*#title*],
+      text(fill: luma(130), size: 8pt)[#raw(addr)],
+    ),
+    body,
+  ),
+)
+
+#let unwind-step(title, body, fill-col, stroke-col) = rect(
+  width: 190pt,
+  fill: fill-col,
+  stroke: 0.9pt + stroke-col,
+  radius: 4pt,
+  inset: 6pt,
+  stack(
+    dir: ttb,
+    spacing: 4pt,
+    text(fill: stroke-col)[*#title*],
+    body,
+  ),
+)
+
+#grid(
+  columns: (190pt, 190pt),
+  column-gutter: 12pt,
+  align: top,
+
+  // Left: Descending calls
+  stack(
+    dir: ttb,
+    spacing: 8.75pt,
+    text(fill: rgb("#1A9988"))[*1. Descend (Push 8B Frames)*],
+    frame(
+      "fact(3)",
+      "0x7fffeff4",
+      [`+4($sp)`: `$ra` (main)  |  `0($sp)`: `$a0 = 3`],
+      rgb("#E6F4F1"),
+      rgb("#1A9988"),
+    ),
+    align(center, text(fill: luma(130), size: 8pt)[↓  `jal fact(2)`  (`$sp = 0x7fffeff4`)]),
+    frame(
+      "fact(2)",
+      "0x7fffefec",
+      [`+4($sp)`: `$ra` (fact)  |  `0($sp)`: `$a0 = 2`],
+      rgb("#FAF6F2"),
+      rgb("#8A5A44"),
+    ),
+    align(center, text(fill: luma(130), size: 8pt)[↓  `jal fact(1)`  (`$sp = 0x7fffefec`)]),
+    frame(
+      "fact(1)  [Base Case]",
+      "0x7fffefe4",
+      [Returns `$v0 = 1` immediately; no further `jal`],
+      rgb("#FDF3F0"),
+      rgb("#C2553F"),
+    ),
+    text(fill: luma(130), size: 8pt)[Starts at `$sp = 0x7fffeffc` → peak depth `0x7fffefe4`],
+  ),
+
+  // Right: Unwinding returns
+  stack(
+    dir: ttb,
+    spacing: 5pt,
+    text(fill: rgb("#C2553F"))[*2. Unwind (Pop & Multiply)*],
+    unwind-step(
+      "fact(3) returns $v0 = 6",
+      [Restores `$a0 = 3`, `$ra`; computes $3 times 2 = 6$; #linebreak() `$sp = 0x7fffeffc`],
+      rgb("#E6F4F1"),
+      rgb("#1A9988"),
+    ),
+    align(center, text(fill: rgb("#1A9988"), size: 8pt)[↑  returns `$v0 = 2` to `fact(3)`]),
+    unwind-step(
+      "fact(2) returns $v0 = 2",
+      [Restores `$a0 = 2`, `$ra`; computes $2 times 1 = 2$; #linebreak() pops 8B],
+      rgb("#FAF6F2"),
+      rgb("#8A5A44"),
+    ),
+    align(center, text(fill: rgb("#8A5A44"), size: 8pt)[↑  returns `$v0 = 1` to `fact(2)`]),
+    unwind-step(
+      "fact(1) returns $v0 = 1",
+      [Base case sets `$v0 = 1`; pops 8B (`jr $ra`)],
+      rgb("#FDF3F0"),
+      rgb("#C2553F"),
+    ),
+    text(fill: luma(130), size: 8pt)[Return chain: $1 -> 2 -> 6$ in `$v0`],
+  ),
+)
 #+END_SRC
 
 Notice the detail on the base return: in =fact(0)=, no =jal= ran inside that invocation, so =$ra= was never modified. The base branch releases its 8-byte frame with =addi $sp, $sp, 8= and executes =jr $ra= directly without needing to reload =$ra= or =$a0=. Every recursive level above it pops its own saved =$a0= and =$ra=, multiplies =n * fact(n - 1)=, and returns to its caller.
@@ -445,24 +660,81 @@ int fib(int n) {
 To translate =fib(n)= without corrupting state, each frame allocates 12 bytes to save =$ra=, =$s0=, and =$s1=:
 
 - =$ra= must be saved because both =jal fib= calls overwrite =$ra=.
-- =n= must be saved in =$s0= across the first call =fib(n - 1)= so we can compute =n - 2= for the second call.
+- =n= must be saved in =$s0= across the first call =fib(n - 1)= so we can compute $n - 2$ for the second call.
 - The first return value =fib(n - 1)= (arriving in =$v0=) must be saved in =$s1= across the second call =fib(n - 2)=, because the second call overwrites =$v0=.
 
 Even though =fib(n)= executes an exponential number of total calls, stack memory is reused as each left subtree unwinds before the right subtree starts. Peak stack depth for =fib(n)= is therefore *linear*, ~O(n)~ frames, not exponential:
 
-#+NAME: fib-call-tree-diagram
-#+BEGIN_SRC diagram
-Call tree for fib(4) (9 total calls, peak stack depth = 4 frames):
-                   fib(4)
-                  /      \
-             fib(3)      fib(2)
-            /      \     /    \
-        fib(2)   fib(1) fib(1) fib(0)
-        /    \
-    fib(1)  fib(0)
+#+CAPTION: Recursive call tree for =fib(4)= showing return values propagating upward and base cases highlighted in teal.
+#+BEGIN_SRC typst :results svg
+#set page(width: auto, height: auto, margin: 12pt)
+#import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
+#set text(size: 8.5pt, fill: luma(35))
+
+#let teal = rgb("#1A9988")
+#let teal-bg = rgb("#E6F4F1")
+#let warm = rgb("#8A5A44")
+#let warm-bg = rgb("#FAF6F2")
+#let coral = rgb("#C2553F")
+#let gray-stroke = luma(140)
+
+#let rec-node(pos, call, ret, nm) = node(
+  pos,
+  [#stack(dir: ttb, spacing: 2pt,
+    text(weight: "bold", fill: warm)[#raw(call)],
+    text(size: 8pt, fill: coral, weight: "semibold")[→ #ret])],
+  name: nm,
+  fill: warm-bg,
+  stroke: 1pt + warm,
+  inset: 6pt,
+)
+
+#let base-node(pos, call, ret, nm) = node(
+  pos,
+  [#text(weight: "bold", fill: teal)[#raw(call) `=` #ret]],
+  name: nm,
+  fill: teal-bg,
+  stroke: 1.1pt + teal,
+  inset: 6pt,
+)
+
+#stack(dir: ttb, spacing: 10pt,
+  diagram(
+    spacing: (6pt, 30pt),
+    node-corner-radius: 2pt,
+    mark-scale: 85%,
+    edge-stroke: 0.9pt + gray-stroke,
+
+    rec-node((4, 0), "fib(4)", "3", <f4>),
+    rec-node((2, 1), "fib(3)", "2", <f3>),
+    rec-node((6, 1), "fib(2)", "1", <f2r>),
+    rec-node((1, 2), "fib(2)", "1", <f2l>),
+    base-node((3, 2), "fib(1)", "1", <f1m>),
+    base-node((5, 2), "fib(1)", "1", <f1r>),
+    base-node((7, 2), "fib(0)", "0", <f0r>),
+    base-node((0, 3), "fib(1)", "1", <f1l>),
+    base-node((2, 3), "fib(0)", "0", <f0l>),
+
+    edge(<f4>, <f3>, "->", label: [#text(size: 8pt, fill: coral)[`2`]], label-side: right, label-anchor: "center", label-sep: 6pt),
+    edge(<f4>, <f2r>, "->", label: [#text(size: 8pt, fill: coral)[`1`]], label-side: left, label-anchor: "center", label-sep: 6pt),
+    edge(<f3>, <f2l>, "->", label: [#text(size: 8pt, fill: coral)[`1`]], label-side: right, label-anchor: "center", label-sep: 6pt),
+    edge(<f3>, <f1m>, "->", label: [#text(size: 8pt, fill: teal)[`1`]], label-side: left, label-anchor: "center", label-sep: 6pt),
+    edge(<f2r>, <f1r>, "->", label: [#text(size: 8pt, fill: teal)[`1`]], label-side: right, label-anchor: "center", label-sep: 6pt),
+    edge(<f2r>, <f0r>, "->", label: [#text(size: 8pt, fill: teal)[`0`]], label-side: left, label-anchor: "center", label-sep: 6pt),
+    edge(<f2l>, <f1l>, "->", label: [#text(size: 8pt, fill: teal)[`1`]], label-side: right, label-anchor: "center", label-sep: 6pt),
+    edge(<f2l>, <f0l>, "->", label: [#text(size: 8pt, fill: teal)[`0`]], label-side: left, label-anchor: "center", label-sep: 6pt),
+  ),
+
+  align(center)[
+    #stack(dir: ltr, spacing: 18pt,
+      [#box(width: 10pt, height: 10pt, fill: warm-bg, stroke: 0.9pt + warm, radius: 2pt, baseline: 1.5pt) #h(4pt) Recursive call (pushes stack frame)],
+      [#box(width: 10pt, height: 10pt, fill: teal-bg, stroke: 1pt + teal, radius: 2pt, baseline: 1.5pt) #h(4pt) Base case (`n ≤ 1`, returns immediately)],
+    )
+  ]
+)
 #+END_SRC
 
-Run =recursive-fib= below to compute ~fib(6) = 8~ and ~fib(7) = 13~.
+Run =recursive-fib= below to compute $"fib"(6) = 8$ and $"fib"(7) = 13$.
 
 #+EXERCISE: Verify recursive Fibonacci stack frames
 #+CHECK: 8 13
@@ -527,7 +799,7 @@ fib_exit:
 
 * Tail-call optimization: turning O(n) stack space into O(1)
 
-In standard recursive =fact(n)=, the multiplication =n * fact(n - 1)= happens *after* the recursive call returns. Every active call must keep its frame on the stack until the base case unwinds, consuming ~O(n)~ stack bytes (=8 * (n + 1)= bytes).
+In standard recursive =fact(n)=, the multiplication =n * fact(n - 1)= happens *after* the recursive call returns. Every active call must keep its frame on the stack until the base case unwinds, consuming ~O(n)~ stack bytes ($8 times (n + 1)$ bytes).
 
 If we rewrite factorial with an accumulator =acc=, the recursive call becomes the very last operation in the function (a *tail call*):
 
@@ -540,7 +812,7 @@ int fact_tail(int n, int acc) {
 
 Because nothing runs after the recursive call, we do not need to save =$ra= or =$a0=, and we do not need =jal=. Instead, we overwrite =$a0= and =$a1= in place and jump back to =fact_tail= with =j fact_tail=. The compiler has turned recursion into an ~O(1)~-space loop that never touches =$sp=.
 
-| Version              | Stack bytes for ~n = 5~ | Asymptotic stack space | Return instruction |
+| Version              | Stack bytes for $n = 5$ | Asymptotic stack space | Return instruction |
 |----------------------+-------------------------+------------------------+--------------------|
 | Recursive =fact=     | 48 bytes (6 frames)     | ~O(n)~                 | =jr $ra= per frame |
 | Tail =fact_tail=     | 0 bytes (0 frames)      | ~O(1)~                 | Single =jr $ra=    |
