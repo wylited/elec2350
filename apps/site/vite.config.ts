@@ -27,6 +27,10 @@ export default defineConfig({
         '../../packages/kernel-mips/src',
         import.meta.url,
       ).pathname,
+      '@computer-org/kernel-drmips': new URL(
+        '../../packages/kernel-drmips/src',
+        import.meta.url,
+      ).pathname,
     },
   },
 });

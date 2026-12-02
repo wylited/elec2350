@@ -80,6 +80,23 @@ Console panels):
   its console output (or omit `#+RESULTS:` only if the block deliberately demonstrates
   a runtime trap/error, and state the exact expected trap message in prose).
 
+### DrMIPS pipeline blocks (`#+BEGIN_SRC drmips-pipeline`)
+
+Runs on `@computer-org/kernel-drmips`, a five-stage pipeline matching the Lab 4
+datapath (no forwarding, no hazard detection, branches resolved in MEM):
+- DrMIPS dialect only: `.text` and `.data` both start at address `0`; branch
+  operands are pc-relative **word** offsets; no `syscall`, `li`, `move`, `la`,
+  or `hi`/`lo`; supported mnemonics are `nop`, `add`, `sub`, `and`, `or`, `nor`,
+  `slt`, `addi`, `lw`, `sw`, `beq`, `bne`.
+- `Run` reports retired instructions, not cycles. The *Pipeline* panel's `cycle`
+  field is the cycle count (Lab 4: 14 cycles for 10 instructions); `Step`
+  advances one clock edge and appends that cycle to the 27-row timing worksheet.
+- No `#+RESULTS:` block: the kernel has no console. Use prose to state the
+  expected architectural state (registers, cycle count), or a separate `mips`
+  block for console output.
+- Do not expect sequential-interpreter values: a consumer immediately after a
+  `lw` reads the stale register because Lab 4 has no forwarding or stall logic.
+
 ### C blocks (`#+BEGIN_SRC c`)
 
 Runs on `@didact/kernel-c` (clang/LLVM 22 compiled to WebAssembly):

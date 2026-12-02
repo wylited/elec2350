@@ -466,6 +466,31 @@ Exact 8-cycle hardware pipeline schedule for =I1..I4= once =I1= enters =IF= at C
 
 At Cycle 4, all four instructions are active simultaneously (=I1= in =MEM=, =I2= in =EX=, =I3= in =ID=, =I4= in =IF=). On a non-pipelined 5-cycle processor, these four instructions would require =20= cycles instead of =8= (=2.5x= speedup for $n = 4$).
 
+* Live Lab 4 timing
+
+This is the Lab 4 program in the DrMIPS dialect. =Run= drains all ten instructions in 14 cycles; =Step= advances one clock edge. After every step the *Pipeline timing* panel adds that cycle's 27 worksheet values, while the occupancy staircase shows which instruction sits in each stage.
+
+#+NAME: lab4-pipeline
+#+BEGIN_SRC drmips-pipeline
+        .text
+        lw      $t2,8($0)
+        lw      $t1,4($0)
+        add     $a0,$t2,$t1
+        sub     $a1,$t2,$a0
+        addi    $a2,$t2,19
+        add     $v0,$t2,$t1
+        nop
+        nop
+        nop
+        sub     $v1,$t2,$v0
+.data
+        .word 0x9
+        .word 0x7
+        .word 0x9
+#+END_SRC
+
+The first two =lw= instructions write =$t2= and =$t1=, but Lab 4's datapath has neither forwarding nor hazard detection: a consumer in =ID= reads the old register value. The =add= at index 2 therefore sees =$t2 = 0=, and =$a0= only becomes =16= after the write-back commits. That is why the architectural answer differs from a sequential interpreter: =$a0 = 0=, =$a1 = 0=, =$v0 = 16=, =$v1 = -7=, =$a2 = 28=.
+
 * Drill
 
 - *Q1.* A program mix has 30% =lw=, 15% =sw=, 15% =beq=, 5% =j=, and 35% R-type instructions. Compute =CPI_mc= on the 10-state multi-cycle MIPS processor and its speedup over a single-cycle processor whose clock is =5x= slower.

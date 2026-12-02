@@ -32,7 +32,7 @@ function unionMembers(): Syntax[] {
 }
 
 /** The kernel ids apps/site registers (mountSite's `kernels` array). */
-const REGISTERED = ['asm', 'c', 'mips'];
+const REGISTERED = ['asm', 'c', 'drmips-pipeline', 'mips'];
 
 /** id → editorSyntax for every kernel package's src/kernel.ts declaration. */
 function declaredSyntax(): Map<string, Syntax> {

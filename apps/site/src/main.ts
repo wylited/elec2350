@@ -5,9 +5,11 @@ import type { PageSpec } from '@didact/core';
 import { asm64Kernel } from '@didact/kernel-asm64';
 import { cKernel } from '@didact/kernel-c';
 import { mipsKernel } from '@didact/kernel-mips';
+import { drmipsKernel } from '@computer-org/kernel-drmips';
 // Pre-rendered prose math and static diagrams; compiled from the org pages
 // by apps/site/typst/vite.ts. The executable typst KERNEL stays separate.
 import typstArtifacts from 'virtual:didact-typst';
+import './drmips.css';
 
 // Nav order, by page file stem. Add a stem here when you add a page.
 const PAGE_ORDER = [
@@ -60,7 +62,7 @@ if (!root) throw new Error('apps/site: #root not found');
 
 mountSite({
   root,
-  kernels: [asm64Kernel, mipsKernel, cKernel],
+  kernels: [asm64Kernel, mipsKernel, drmipsKernel, cKernel],
   pages,
   brand: 'ELEC2350',
   // the lesson list is the primary way around the site

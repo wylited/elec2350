@@ -13,7 +13,8 @@
     "@didact/core": "workspace:*",
     "@didact/kernel-asm64": "workspace:*",
     "@didact/kernel-c": "workspace:*",
-    "@didact/kernel-mips": "workspace:*"
+    "@didact/kernel-mips": "workspace:*",
+    "@computer-org/kernel-drmips": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "26.6.6",

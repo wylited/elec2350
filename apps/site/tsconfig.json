@@ -30,6 +30,9 @@
       ],
       "@didact/kernel-mips": [
         "../../packages/kernel-mips/src"
+      ],
+      "@computer-org/kernel-drmips": [
+        "../../packages/kernel-drmips/src"
       ]
     }
   },

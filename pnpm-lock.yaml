@@ -181,6 +181,9 @@ importers:
 
   apps/site:
     dependencies:
+      '@computer-org/kernel-drmips':
+        specifier: workspace:*
+        version: link:../../packages/kernel-drmips
       '@didact/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -260,6 +263,12 @@ importers:
       '@yowasp/clang':
         specifier: 22.0.0-git20542-10
         version: 22.0.0-git20542-10
+
+  packages/kernel-drmips:
+    dependencies:
+      '@didact/kernel-mips':
+        specifier: workspace:*
+        version: link:../kernel-mips
 
   packages/kernel-mips: {}
 

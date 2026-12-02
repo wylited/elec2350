@@ -1,0 +1,27 @@
+/* DrMIPS pipeline inspector: the 27-signal worksheet and cycle staircase. */
+.drmips-timing { font-family: var(--lw-mono); font-size: 0.76rem; }
+.drmips-timing h4 { margin: 0.9rem 0 0.35rem; font-family: var(--lw-font); font-size: 0.82rem; }
+.drmips-status { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; padding-bottom: 0.35rem; }
+.drmips-status b { font-family: var(--lw-font); font-weight: 600; }
+.drmips-staircase, .drmips-signals { border-collapse: collapse; white-space: nowrap; }
+.drmips-staircase th, .drmips-staircase td,
+.drmips-signals th, .drmips-signals td {
+  border: 1px solid var(--lw-hairline);
+  padding: 0.12rem 0.28rem;
+  text-align: center;
+}
+.drmips-staircase thead th, .drmips-signals thead th {
+  font-family: var(--lw-font);
+  font-weight: 600;
+  color: var(--lw-gray);
+}
+.drmips-instr { text-align: left !important; }
+.drmips-addr { color: var(--lw-gray); }
+.drmips-signal { text-align: left !important; color: var(--lw-gray); font-weight: 400; }
+.drmips-stage { font-weight: 700; }
+.drmips-stage-if { background: #d9f2f0; }
+.drmips-stage-id { background: #dcefd9; }
+.drmips-stage-ex { background: #f7ebcf; }
+.drmips-stage-mem { background: #f6ded8; }
+.drmips-stage-wb { background: #e5dcf6; }
+.drmips-timing > table { display: block; overflow-x: auto; max-width: 100%; }

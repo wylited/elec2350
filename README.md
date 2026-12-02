@@ -25,7 +25,8 @@ order).
 
 | Kernel | Engine | Panel |
 | --- | --- | --- |
-| MIPS32 (`@didact/kernel-mips`) | Pure-TypeScript MIPS32 assembler + interpreter | 32 GPRs + `PC`/`HI`/`LO`, step/breakpoint debugger, program listing, `.data` + stack hexdump, console |
+| MIPS32 (`@didact/kernel-mips`) | Pure-TypeScript MIPS32 assembler + interpreter | 32 GPRs + `PC`/`HI`/`LO`, instruction decode/control x-ray, step/breakpoint debugger, program listing, `.data` + stack hexdump, console |
+| DrMIPS pipeline (`@computer-org/kernel-drmips`) | Pure-TypeScript five-stage pipeline with separate instruction/data memories | cycle status, occupancy staircase, 27-row Lab 4 timing worksheet, registers, program listing, `.data` hexdump |
 | C (`@didact/kernel-c`) | clang/LLVM 22 via `@yowasp/clang` (wasm) | compiler output, exit code, binary size, `.wasm` hexdump |
 
 Everything is local: `@didact/core` parses the Org subset, owns the block
@@ -60,6 +61,7 @@ packages/core/         org parser, block editor/runtime, site chrome, theme (fro
 packages/kernel-asm64/ x86-64 Unicorn/Keystone/Capstone kernel
 packages/kernel-c/     WebAssembly clang/LLVM C kernel
 packages/kernel-mips/  pure-TypeScript MIPS32 assembler + simulator kernel
+packages/kernel-drmips/ DrMIPS-dialect five-stage pipeline kernel
 scripts/               vendored engine assets + didact framework sync
 ```
 
