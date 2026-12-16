@@ -36,14 +36,19 @@ function assert(cond: unknown, msg: string): asserts cond {
   console.log('ok   ' + msg);
 }
 
-/** The console panel's stdout section: everything after `$ ./lesson.wasm`. */
+/** The first console panel is program stdout (the exercise/results text). */
 function stdoutOf(panels: Panel[]): string {
   const con = panels.find((p): p is Extract<Panel, { kind: 'console' }> => p.kind === 'console');
   if (!con) throw new Error('smoke FAIL: no console panel');
-  const marker = '\n$ ./lesson.wasm\n';
-  const at = con.text.indexOf(marker);
-  if (at < 0) throw new Error(`smoke FAIL: no run marker in console: ${JSON.stringify(con.text)}`);
-  return con.text.slice(at + marker.length);
+  if (con.id !== 'output') throw new Error(`smoke FAIL: first console is ${con.id}, not output`);
+  return con.text;
+}
+
+/** Compiler banner and diagnostics live in the inspector-only Build panel. */
+function buildTextOf(panels: Panel[]): string {
+  const con = panels.find((p): p is Extract<Panel, { kind: 'console' }> => p.kind === 'console' && p.id === 'build');
+  if (!con) throw new Error('smoke FAIL: no build console panel');
+  return con.text;
 }
 
 async function main(): Promise<void> {
@@ -74,6 +79,9 @@ async function main(): Promise<void> {
   const stdout = stdoutOf(s.state());
   assert(stdout === 'Hello, world!\n2 + 3 = 5\n',
     `stdout is exactly the lesson's #+RESULTS (got ${JSON.stringify(stdout)})`);
+  const helloBuild = buildTextOf(s.state());
+  assert(helloBuild.startsWith('$ clang lesson.c -o lesson.wasm\n'),
+    `Build panel carries the compiler banner (got ${JSON.stringify(helloBuild)})`);
 
   // 2. step() is honest about not being steppable; reset() allows a re-run.
   const stepped = await s.step();

@@ -152,18 +152,22 @@ export class CSession implements Session {
       });
     }
 
-    const consoleText =
-      `$ clang ${SOURCE} -o ${OUTPUT}\n` +
-      (this.diagText.length > 0 ? this.diagText + '\n' : '(no diagnostics)\n') +
-      `\n$ ./${OUTPUT}\n` +
-      (this.runState !== null
+    // Output is the first console panel: the results slot and #+CHECK:
+    // compare this text verbatim, so compiler chatter lives in a separate
+    // inspector-only Build section instead of polluting program stdout.
+    const outputText =
+      this.runState !== null
         ? this.runState.stdout +
             (this.runState.stderr.length > 0 ? this.runState.stderr + '\n' : '') +
             (this.runState.error !== undefined ? this.runState.error + '\n' : '')
-        : '(not run yet)\n');
+        : '';
+    const buildText =
+      `$ clang ${SOURCE} -o ${OUTPUT}\n` +
+      (this.diagText.length > 0 ? this.diagText + '\n' : '(no diagnostics)\n');
 
     return [
-      { kind: 'console', id: 'console', title: 'Console', text: consoleText },
+      { kind: 'console', id: 'output', title: 'Output', text: outputText },
+      { kind: 'console', id: 'build', title: 'Build', text: buildText },
       { kind: 'fields', id: 'program', title: 'Program', fields },
       { kind: 'hexdump', id: 'wasm', title: 'Module · first 256 bytes', rows: hexdump },
     ];

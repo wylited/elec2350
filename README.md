@@ -7,8 +7,9 @@ and editable code blocks that run live in the browser — driving a live MIPS32
 register, disassembly, memory, and console panel alongside a WebAssembly C
 compiler.
 
-Built on the [didact](../didact) framework: Org-mode pages, a kernel per
-language, no server, and no runtime network beyond same-origin assets.
+Built on the [didact](https://github.com/wylited/didact) framework: Org-mode
+pages, a kernel per language, no server, and no runtime network beyond
+same-origin assets.
 
 ## Quickstart
 
@@ -92,8 +93,9 @@ Typst validation, and the production build on pushes and pull requests.
 ## Updating the didact framework
 
 `packages/core` and the `packages/kernel-*` packages are vendored from a
-didact checkout (`../didact` by default, or `DIDACT_DIR`). The repo stays
-standalone: `pnpm install`, `pnpm build` and `pnpm test` never need didact.
+[didact](https://github.com/wylited/didact) checkout (`../didact` by default,
+or `DIDACT_DIR`). The repo stays standalone: `pnpm install`, `pnpm build`
+and `pnpm test` never need didact.
 
 With a clean working tree and didact at the commit to adopt:
 
