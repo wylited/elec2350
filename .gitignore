@@ -10,3 +10,6 @@ apps/site/public/vendor-python/
 apps/site/public/vendor-typst/
 # Typst package archives fetched during prerender (build input cache)
 apps/site/.typst-cache/
+
+# Local course archive (not published)
+resources/
