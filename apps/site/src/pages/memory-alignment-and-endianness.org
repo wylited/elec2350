@@ -6,8 +6,8 @@ MIPS is a load/store architecture. Arithmetic, shift, and logic instructions ope
 * What actually matters
 
 - *Endianness only changes byte order in memory, never register bit order:* storing =0x12345678= at =0x10010000= places =0x12= at =0x10010000= on Big-Endian machines and =0x78= at =0x10010000= on Little-Endian machines (such as x86 and SPIM/MARS), while arithmetic inside registers from [[mips-isa-and-arithmetic]] always keeps the MSB at bit 31.
-- *Sub-word loads choose between sign- and zero-extension:* =lb=/=lh= replicate the loaded sign bit across the upper register bits for signed values from [[number-systems-and-twos-complement]], whereas =lbu=/=lhu= zero-fill the upper bits for unsigned bytes, characters, and bitmasks.
-- *Alignment dictates both hardware traps and C struct size:* MIPS requires word accesses (=lw=/=sw=) at addresses divisible by 4 and halfwords (=lh=/=sh=) at multiples of 2; C compilers insert padding bytes to satisfy these rules, directly affecting stack layouts in [[procedures-and-the-stack]] and cache density in [[memory-hierarchy-and-finals-gym]].
+- *Sub-word loads choose between sign- and zero-extension:* =lb= / =lh= replicate the loaded sign bit across the upper register bits for signed values from [[number-systems-and-twos-complement]], whereas =lbu= / =lhu= zero-fill the upper bits for unsigned bytes, characters, and bitmasks.
+- *Alignment dictates both hardware traps and C struct size:* MIPS requires word accesses (=lw= / =sw=) at addresses divisible by 4 and halfwords (=lh= / =sh=) at multiples of 2; C compilers insert padding bytes to satisfy these rules, directly affecting stack layouts in [[procedures-and-the-stack]] and cache density in [[memory-hierarchy-and-finals-gym]].
 
 #+NAME: fig-endianness-byte-lanes
 #+CAPTION: Big-endian vs. little-endian byte placement for 0x12345678 at 0x10010000..0x10010003.
@@ -177,8 +177,8 @@ MIPS software conventions divide the 4 GiB space into fixed regions so code, sta
 
 Both =lw= (load word) and =sw= (store word) are I-type instructions that transfer 32 bits between a register and memory using base-plus-offset addressing:
 
-- =lw ~rt, offset(~rs)= reads the 4-byte word at ~EA = ~rs + sign_ext(offset16)~ into =~rt=.
-- =sw ~rt, offset(~rs)= writes the 32-bit value in =~rt= into the 4-byte word at ~EA = ~rs + sign_ext(offset16)~.
+- =lw rt, offset(rs)= reads the 4-byte word at ~EA = rs + sign_ext(offset16)~ into =rt=.
+- =sw rt, offset(rs)= writes the 32-bit value in =rt= into the 4-byte word at ~EA = rs + sign_ext(offset16)~.
 
 The 16-bit immediate =offset16= is signed (range =-32768= to =+32767= bytes) and is always a *byte* offset, never a word index. Watch the operand order on =sw=: unlike ALU instructions where the first operand is the destination, the first operand of =sw= is the *source register* whose value is written to memory. Writing =sw $t1, 8($t0)= copies =$t1= into =Mem[$t0 + 8]=, not the reverse.
 
@@ -373,12 +373,12 @@ done:
 
 Strings, pixel channels, and compact tables use 8-bit bytes or 16-bit halfwords rather than 32-bit words. Because every MIPS register is 32 bits wide, loading fewer than 32 bits requires filling the upper bits of the destination register. MIPS provides signed and unsigned variants for both byte and halfword loads:
 
-- =lb ~rt, offset(~rs)= loads 1 byte and *sign-extends* bit 7 into bits 31..8 (range =-128= to =+127=).
-- =lbu ~rt, offset(~rs)= loads 1 byte and *zero-extends* bits 31..8 with zeros (range =0= to =255=).
-- =lh ~rt, offset(~rs)= loads 2 bytes and *sign-extends* bit 15 into bits 31..16 (range =-32768= to =+32767=).
-- =lhu ~rt, offset(~rs)= loads 2 bytes and *zero-extends* bits 31..16 with zeros (range =0= to =65535=).
-- =sb ~rt, offset(~rs)= writes only the lowest 8 bits of =~rt= to memory; the upper 24 bits of =~rt= are ignored.
-- =sh ~rt, offset(~rs)= writes only the lowest 16 bits of =~rt= to memory; the upper 16 bits of =~rt= are ignored.
+- =lb rt, offset(rs)= loads 1 byte and *sign-extends* bit 7 into bits 31..8 (range =-128= to =+127=).
+- =lbu rt, offset(rs)= loads 1 byte and *zero-extends* bits 31..8 with zeros (range =0= to =255=).
+- =lh rt, offset(rs)= loads 2 bytes and *sign-extends* bit 15 into bits 31..16 (range =-32768= to =+32767=).
+- =lhu rt, offset(rs)= loads 2 bytes and *zero-extends* bits 31..16 with zeros (range =0= to =65535=).
+- =sb rt, offset(rs)= writes only the lowest 8 bits of =rt= to memory; the upper 24 bits of =rt= are ignored.
+- =sh rt, offset(rs)= writes only the lowest 16 bits of =rt= to memory; the upper 16 bits of =rt= are ignored.
 
 Signed and unsigned loads produce the exact same 32-bit register value whenever the top bit of the loaded item is =0= (for example, 7-bit ASCII characters =0x00= to =0x7F=). They diverge the moment bit 7 (for bytes) or bit 15 (for halfwords) is =1=:
 
@@ -421,9 +421,9 @@ In the =.data= segment, assembler directives lay out bytes sequentially starting
 | =.space n=    | Reserves =n= uninitialized bytes with no auto-alignment    |
 | =.align n=    | Advances the location counter to a =2^n=-byte boundary     |
 
-Watch =.space= and =.byte= followed by manual word access: =.byte 1= followed immediately by =.space 16= places the buffer at an odd address (=0x10010001=). Inserting =.align 2= before a buffer guarantees a ~2^2 = 4=-byte boundary so =lw~ and =sw= will not trap.
+Watch =.space= and =.byte= followed by manual word access: =.byte 1= followed immediately by =.space 16= places the buffer at an odd address (=0x10010001=). Inserting =.align 2= before a buffer guarantees a ~2^2 = 4~-byte boundary so =lw= and =sw= will not trap.
 
-The short block below loads a word from $"word"0 + 1$ (=0x10010001=), which ends in binary =01= and fails the mod-4 check. Running it triggers an unaligned word-load trap rather than producing output, so no output block is shown.
+The short block below loads a word from ~word0 + 1~ (=0x10010001=), which ends in binary =01= and fails the mod-4 check. Running it triggers an unaligned word-load trap rather than producing output, so no output block is shown.
 
 #+NAME: unaligned-fault
 #+BEGIN_SRC mips
@@ -438,7 +438,7 @@ main:
         syscall
 #+END_SRC
 
-When the kernel executes =lw $t1, 1($t0)=, it aborts with an address alignment fault reporting that =0x10010001= is not 4-byte aligned for a word load. To read across an unaligned byte boundary without trapping, load individual bytes with =lbu= and reassemble them with shifts and =or=.
+When the kernel executes =lw $t1, 1($t0)=, it aborts with an address alignment fault reporting =line 7: lw $t1, 1($t0): unaligned word access at 0x10010001 (lw/sw need 4-byte alignment)=. To read across an unaligned byte boundary without trapping, load individual bytes with =lbu= and reassemble them with shifts and =or=.
 
 ** C struct alignment and padding
 
@@ -596,7 +596,7 @@ A 32-bit word like =0x01234567= consists of four bytes: the most-significant byt
 
 Two exam rules prevent most mistakes. First, endianness never reverses bits inside a byte: =0x67= stays =0x67=, never =0x76=. Second, endianness is invisible as long as you write and read with the same width (=sw= followed by =lw=); it becomes observable only when you cross widths, such as storing a word with =sw= and reading bytes or halfwords with =lb=, =lbu=, =lh=, or =lhu=.
 
-Check the environment on every problem. ELEC2350 lecture slides, tutorials, and exam questions (such as ExtraEx1) frequently specify *big-endian* or state the endianness in the question stem. By contrast, SPIM, MARS, and this browser MIPS kernel run *little-endian* (matching x86-64 and Apple Silicon hosts).
+Check the environment on every problem. ELEC2350 lecture slides, tutorials, and exam questions (such as ExtraEx1) frequently specify *big-endian* or state the endianness in the question stem. By contrast, this browser MIPS kernel runs *big-endian* (the ELEC2350 convention); SPIM/MARS builds on x86-64 hosts run *little-endian*.
 
 ** Complete sub-word load matrix for 0x123489AB
 
@@ -639,28 +639,28 @@ main:
         li    $t0, 0x11223344
         sw    $t0, 0($s0)        # store 0x11223344 into buf
 
-        lbu   $a0, 0($s0)        # byte at +0: 0x44 = 68 (LSB first)
+        lbu   $a0, 0($s0)        # byte at +0: 0x11 = 17 (MSB first)
         li    $v0, 1
         syscall
         li    $v0, 11
         li    $a0, 32
         syscall
 
-        lbu   $a0, 1($s0)        # byte at +1: 0x33 = 51
+        lbu   $a0, 1($s0)        # byte at +1: 0x22 = 34
         li    $v0, 1
         syscall
         li    $v0, 11
         li    $a0, 32
         syscall
 
-        lbu   $a0, 2($s0)        # byte at +2: 0x22 = 34
+        lbu   $a0, 2($s0)        # byte at +2: 0x33 = 51
         li    $v0, 1
         syscall
         li    $v0, 11
         li    $a0, 32
         syscall
 
-        lbu   $a0, 3($s0)        # byte at +3: 0x11 = 17 (MSB last)
+        lbu   $a0, 3($s0)        # byte at +3: 0x44 = 68 (LSB last)
         li    $v0, 1
         syscall
         li    $v0, 11
@@ -687,10 +687,10 @@ main:
 #+END_SRC
 
 #+RESULTS:
-: 68 51 34 17
+: 17 34 51 68
 : -128 128
 
-The first line prints =68 51 34 17= (=0x44, 0x33, 0x22, 0x11=), proving offset =0= holds the LSB =0x44= and confirming little-endian byte order. On a big-endian MIPS machine, the exact same program prints =17 34 51 68=. The second line confirms that =lb= sign-extends =0x80= to =-128= while =lbu= zero-extends it to =128=.
+The first line prints =17 34 51 68= (=0x11, 0x22, 0x33, 0x44=), proving offset =0= holds the MSB =0x11= and confirming big-endian byte order. On a little-endian MIPS machine, the exact same program prints =68 51 34 17=. The second line confirms that =lb= sign-extends =0x80= to =-128= while =lbu= zero-extends it to =128=.
 
 * ASCII strings and NUL-terminated byte loops
 

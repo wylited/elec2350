@@ -25,3 +25,22 @@
 .drmips-stage-mem { background: #f6ded8; }
 .drmips-stage-wb { background: #e5dcf6; }
 .drmips-timing > table { display: block; overflow-x: auto; max-width: 100%; }
+
+/* Embedded high-resolution architecture diagrams */
+.lw-figure.lw-image {
+  margin: 1.25rem 0;
+  text-align: center;
+}
+.lw-figure.lw-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 6px;
+  border: 1px solid var(--lw-hairline);
+}
+.lw-figure.lw-image .lw-caption {
+  margin-top: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--lw-gray);
+}

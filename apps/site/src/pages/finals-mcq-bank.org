@@ -1,0 +1,669 @@
+#+TITLE: Finals Practice: 45 Multiple-Choice Questions
+#+SUBTITLE: Interactive self-check bank covering single-cycle datapaths, pipelining, hazards, caches, stack frames, and performance
+
+Work through all 45 HKUST ELEC2350 exam-style multiple-choice questions without peeking. Each question has a collapsible solution fold directly underneath so you can commit to an answer first and verify the exact reasoning immediately.
+
+* What actually matters
+
+- *Part A (Q1–Q35):* Post-midterm heavy hitters—single-cycle control and stuck-at faults ([[single-cycle-datapath-and-control]]), timing and multi-cycle CPI ([[multicycle-and-pipelining]]), forwarding, load-use interlocks, and branch prediction ([[pipeline-hazards-and-forwarding]]), plus cache mapping, 3Cs, write policies, and AMAT ([[memory-hierarchy-and-finals-gym]]).
+- *Part B (Q36–Q45):* Pre-midterm integration—stack frames and calling conventions ([[procedures-and-the-stack]]), two's complement and IEEE 754 ([[number-systems-and-twos-complement]], [[multiply-divide-and-ieee754]]), branch/jump encoding ([[machine-code-and-addressing]]), and Amdahl's Law ([[performance-and-amdahl]]).
+
+* Part A: Post-Midterm Core (Q1–Q35)
+
+** Question 1
+
+In the standard single-cycle MIPS datapath, which combination of the 9 Main Control signals =(RegDst, ALUSrc, MemtoReg, RegWrite, MemRead, MemWrite, Branch, ALUOp1, ALUOp0)= is produced for the =sw= instruction (=X= denotes don't-care)?
+
+- *a)* =(X, 1, X, 0, 0, 1, 0, 0, 0)=
+- *b)* =(0, 1, 0, 1, 0, 1, 0, 0, 0)=
+- *c)* =(X, 1, X, 0, 1, 0, 0, 0, 0)=
+- *d)* =(X, 0, X, 0, 0, 1, 0, 0, 1)=
+
+#+BEGIN_SOLUTION
+*Answer: a.* For =sw=, the ALU computes =rs + SignExt(imm)= (~ALUSrc = 1~, ~ALUOp = 00~), writes to Data Memory (~MemWrite = 1~), and does not write to the Register File (~RegWrite = 0~, ~MemRead = 0~, ~Branch = 0~). Because ~RegWrite = 0~, both =RegDst= and =MemtoReg= are don't-cares (=X=).
+#+END_SOLUTION
+
+** Question 2
+
+In the two-level MIPS ALU control scheme (=ALUControl= codes: =0000= = AND, =0001= = OR, =0010= = ADD, =0110= = SUB, =0111= = SLT, =1100= = NOR), what =ALUOp= and =ALUControl= values are generated for =slt $t0, $s1, $s2= (~funct = 101010~)?
+
+- *a)* ~ALUOp = 01~, ~ALUControl = 0110~
+- *b)* ~ALUOp = 10~, ~ALUControl = 0111~
+- *c)* ~ALUOp = 10~, ~ALUControl = 0110~
+- *d)* ~ALUOp = 00~, ~ALUControl = 0111~
+
+#+BEGIN_SOLUTION
+*Answer: b.* R-type instructions set ~ALUOp = 10~ in Main Control, delegating the operation choice to =funct=. For =slt= (~funct = 101010~), ALU Control outputs =0111=.
+#+END_SOLUTION
+
+** Question 3
+
+Consider the four standard control multiplexers in the single-cycle MIPS datapath (=RegDst=, =ALUSrc=, =MemtoReg=, =PCSrc=). Which statement correctly describes what each multiplexer selects when its control line is =1=?
+
+- *a)* ~RegDst = 1~ selects =rt= (=[20:16]=); ~ALUSrc = 1~ selects =ReadData2=
+- *b)* ~MemtoReg = 1~ selects the ALU result; ~PCSrc = 1~ selects =PC + 4=
+- *c)* ~RegDst = 1~ selects =rd= (=[15:11]=); ~MemtoReg = 1~ selects Data Memory =ReadData=
+- *d)* ~ALUSrc = 1~ selects =ReadData2=; ~PCSrc = 1~ selects the branch target address
+
+#+BEGIN_SOLUTION
+*Answer: c.* In the standard single-cycle datapath: ~RegDst = 1~ selects =rd= (=[15:11]=); ~ALUSrc = 1~ selects the sign-extended immediate; ~MemtoReg = 1~ selects Data Memory =ReadData=; and ~PCSrc = 1~ selects the branch target address.
+#+END_SOLUTION
+
+** Question 4
+
+A single-cycle MIPS processor has the following component delays: PC clk-to-Q = =30 ps=, Instruction Memory = =200 ps=, Main Control = =50 ps=, Register File read = =100 ps=, Sign-Extend = =20 ps=, each Mux = =25 ps=, ALU = =150 ps=, Data Memory = =250 ps=, and Register File setup = =20 ps= (AND gate = =10 ps=, adder = =100 ps=). What is the minimum clock period and maximum clock frequency?
+
+- *a)* =550 ps=, =1.82 GHz=
+- *b)* =775 ps=, =1.29 GHz=
+- *c)* =800 ps=, =1.25 GHz=
+- *d)* =850 ps=, =1.18 GHz=
+
+#+BEGIN_SOLUTION
+*Answer: c.* The critical path is =lw=: $t_"pcq" (30) + "I-Mem" (200) + max("RegRead" (100), "Control" (50)) + "ALUSrc Mux" (25) + "ALU" (150) + "D-Mem" (250) + "MemtoReg Mux" (25) + t_"su" (20) = 800" ps"$. Thus $f_"max" = 1 / (800" ps") = 1.25" GHz"$.
+#+END_SOLUTION
+
+** Question 5
+
+In the single-cycle MIPS datapath, a manufacturing defect causes the =MemtoReg= control signal to be stuck-at-=0=. Assuming all other hardware operates normally, which instruction still executes correctly?
+
+- *a)* =lw $t0, 4($s0)=
+- *b)* =add $t0, $s0, $s1=
+- *c)* =lw $t0, 0($zero)=
+- *d)* Both =lw= and =add= fail because =MemtoReg= controls =RegWrite=
+
+#+BEGIN_SOLUTION
+*Answer: b.* With =MemtoReg= stuck-at-=0=, the write-back mux always selects the ALU result. =add= writes the ALU result to =rd=, so it still works; =lw= erroneously writes the effective address (=rs + offset=) instead of the loaded memory word.
+#+END_SOLUTION
+
+** Question 6
+
+To support =addi $rt, $rs, imm= on the standard single-cycle MIPS datapath, what hardware and control modifications are required?
+
+- *a)* Add a new mux before =ALUSrc= to zero-extend the immediate; set ~ALUOp = 10~
+- *b)* No new datapath hardware is needed; add an opcode row in Main Control with ~RegDst = 0, ALUSrc = 1, MemtoReg = 0, RegWrite = 1, ALUOp = 00~
+- *c)* Set ~RegDst = 1, ALUSrc = 1, MemtoReg = 0, RegWrite = 1, ALUOp = 00~
+- *d)* Add a dedicated adder in parallel with Data Memory and set ~MemtoReg = 1~
+
+#+BEGIN_SOLUTION
+*Answer: b.* =addi= uses the exact same datapath components as =lw= up through the ALU (~ALUSrc = 1~ with sign-extended immediate, ~ALUOp = 00~ for addition) and writes the ALU result (~MemtoReg = 0~) to =rt= (~RegDst = 0~, ~RegWrite = 1~).
+#+END_SOLUTION
+
+** Question 7
+
+To add =bne $rs, $rt, label= to the single-cycle MIPS datapath, a =BranchNE= signal is added to Main Control. Which boolean expression should drive =PCSrc=?
+
+- *a)* =(Branch and Zero) or (BranchNE and not Zero)=
+- *b)* =(Branch or BranchNE) and Zero=
+- *c)* =(Branch and not Zero) or (BranchNE and Zero)=
+- *d)* =Branch and BranchNE and not Zero=
+
+#+BEGIN_SOLUTION
+*Answer: a.* =PCSrc= should be =1= either when =beq= is executing (~Branch = 1~) and ~Zero = 1~, or when =bne= is executing (~BranchNE = 1~) and ~Zero = 0~.
+#+END_SOLUTION
+
+** Question 8
+
+Extending the single-cycle MIPS datapath to support =jal target= requires saving =PC + 4= into =$ra= (=$31=). Which datapath additions are required?
+
+- *a)* Expand the =RegDst= mux to include constant =31= and expand the =MemtoReg= mux to include =PC + 4=, with ~Jump = 1~ and ~RegWrite = 1~
+- *b)* Expand =ALUSrc= to include =PC + 4= and set ~RegDst = 1, MemtoReg = 0, Jump = 1~
+- *c)* Only set ~Jump = 1~ and ~RegWrite = 1~ in Main Control without modifying any muxes
+- *d)* Route =PC + 4= to =WriteData= through Data Memory with ~MemWrite = 1~
+
+#+BEGIN_SOLUTION
+*Answer: a.* =jal= must write =PC + 4= (=MemtoReg= mux extended with =PC + 4=) into register =31= (=RegDst= mux extended with constant =31=), while asserting ~Jump = 1~ and ~RegWrite = 1~.
+#+END_SOLUTION
+
+** Question 9
+
+Extending the single-cycle MIPS datapath to support =jr $rs= (~funct = 001000~, ~opcode = 000000~) requires adding a new =JR= control signal from ALU Control (or Main/Local Control). What does ~JR = 1~ do?
+
+- *a)* Selects =PC + 4= as the next PC and writes =ReadData1= to =$ra=
+- *b)* Selects =ReadData1= (=$rs=) via a new mux at the PC input and ensures ~RegWrite = 0~
+- *c)* Selects =SignExt(imm)= via the =PCSrc= mux and sets ~Jump = 1~
+- *d)* Routes =ReadData2= (=$rt=) to the Jump target bus
+
+#+BEGIN_SOLUTION
+*Answer: b.* =jr= jumps to the address held in =$rs= (=ReadData1=) via a new mux at the PC input controlled by ~JR = 1~, and must keep ~RegWrite = 0~ so no register is overwritten.
+#+END_SOLUTION
+
+** Question 10
+
+A synchronous sequential circuit between two flip-flops has flip-flop clk-to-Q propagation delay $t_"pcq" = 40" ps"$, flip-flop contamination delay $t_"ccq" = 15" ps"$, combinational propagation delay $t_"pd" = 210" ps"$, combinational contamination delay $t_"cd" = 25" ps"$, setup time $t_"su" = 30" ps"$, and hold time $t_"h" = 35" ps"$ (zero clock skew). What are the minimum clock period $T_"min"$ and hold-time slack?
+
+- *a)* $T_"min" = 250" ps"$; hold time is violated by $5" ps"$
+- *b)* $T_"min" = 280" ps"$; hold-time slack is $5" ps"$
+- *c)* $T_"min" = 280" ps"$; hold time is violated by $10" ps"$
+- *d)* $T_"min" = 240" ps"$; hold-time slack is $15" ps"$
+
+#+BEGIN_SOLUTION
+*Answer: b.* Setup constraint: $T_"min" = t_"pcq" + t_"pd" + t_"su" = 40 + 210 + 30 = 280" ps"$. Hold constraint: $t_"ccq" + t_"cd" = 15 + 25 = 40" ps" >= t_"h" = 35" ps"$, giving $5" ps"$ of hold-time slack.
+#+END_SOLUTION
+
+** Question 11
+
+A multi-cycle MIPS processor requires =4= cycles for R-type, =5= for =lw=, =4= for =sw=, =3= for =beq=, and =3= for =j=. If a program's dynamic instruction mix is =40%= R-type, =25%= =lw=, =15%= =sw=, =15%= =beq=, and =5%= =j=, what is the average CPI?
+
+- *a)* =3.85=
+- *b)* =4.00=
+- *c)* =4.05=
+- *d)* =4.25=
+
+#+BEGIN_SOLUTION
+*Answer: c.* $"CPI" = 0.40(4) + 0.25(5) + 0.15(4) + 0.15(3) + 0.05(3) = 1.60 + 1.25 + 0.60 + 0.45 + 0.15 = 4.05$.
+#+END_SOLUTION
+
+** Question 12
+
+In the 5-stage pipelined MIPS datapath (=IF=, =ID=, =EX=, =MEM=, =WB=), why must the 5-bit destination register number (=WriteReg=, selected by =RegDst=) be propagated through =ID/EX=, =EX/MEM=, and =MEM/WB= and looped back to the Register File rather than read directly from =IF/ID= during WB?
+
+- *a)* Because =IF/ID= only stores =rs= and =rt=, never =rd=
+- *b)* Because by the time instruction $i$ reaches WB, =IF/ID= holds instruction $i + 3$, so reading =IF/ID= would write to the wrong instruction's register
+- *c)* Because =RegDst= is only computed in the =MEM= stage
+- *d)* Because the Register File cannot read 5-bit addresses during the =ID= stage
+
+#+BEGIN_SOLUTION
+*Answer: b.* By the time instruction $i$ reaches =WB=, three newer instructions have entered the pipeline, so =IF/ID= holds instruction $i + 3$. Carrying =WriteReg= through =ID/EX=, =EX/MEM=, and =MEM/WB= ensures =WB= writes to instruction $i$'s destination register.
+#+END_SOLUTION
+
+** Question 13
+
+A single-cycle processor has a clock period of =800 ps=. Splitting it into a 5-stage pipeline with stage delays =200 ps=, =100 ps=, =150 ps=, =250 ps=, and =100 ps= (ignoring pipeline register overhead) runs =100= independent instructions with zero stalls. How many cycles does the pipeline take, and what is the speedup over the single-cycle processor for these =100= instructions?
+
+- *a)* =104= cycles; speedup = =3.08x=
+- *b)* =100= cycles; speedup = =3.20x=
+- *c)* =104= cycles; speedup = =3.20x=
+- *d)* =105= cycles; speedup = =4.00x=
+
+#+BEGIN_SOLUTION
+*Answer: a.* A 5-stage pipeline executes =n= independent instructions in ~n + 4 = 104~ cycles. Its clock period is set by the slowest stage (=250 ps=), giving total time $104 times 250 = 26,000" ps"$ vs. $100 times 800 = 80,000" ps"$, a speedup of $80,000 / 26,000 = 3.08"x"$.
+#+END_SOLUTION
+
+** Question 14
+
+In the classic in-order 5-stage MIPS pipeline (=IF=, =ID=, =EX=, =MEM=, =WB=) with separate Instruction and Data Memories, which data hazards can actually occur?
+
+- *a)* RAW, WAR, and WAW equally
+- *b)* Only RAW; WAR and WAW cannot occur because register reads occur in =ID= and writes occur in =WB= in program order
+- *c)* Only WAR and WAW; RAW is eliminated by the pipeline registers
+- *d)* Structural hazards on the ALU and RAW hazards
+
+#+BEGIN_SOLUTION
+*Answer: b.* In the classic in-order 5-stage pipeline, all register reads occur in =ID= and all register writes occur in =WB= in strict program order, preventing WAR and WAW hazards; only RAW hazards occur. Separate I-Mem and D-Mem eliminate the memory structural hazard.
+#+END_SOLUTION
+
+** Question 15
+
+Consider the following MIPS code running on a 5-stage pipeline with full EX-to-EX and MEM-to-EX forwarding (=00= = =ID/EX=, =10= = =EX/MEM=, =01= = =MEM/WB=):
+
+#+BEGIN_SRC text
+add $s0, $t0, $t1
+sub $t2, $s0, $t3
+and $t4, $s0, $t5
+#+END_SRC
+
+When =and $t4, $s0, $t5= is in the =EX= stage, what are =(ForwardA, ForwardB)=?
+
+- *a)* =(10, 00)=
+- *b)* =(01, 00)=
+- *c)* =(00, 01)=
+- *d)* =(10, 10)=
+
+#+BEGIN_SOLUTION
+*Answer: b.* =and= reads =$s0= (=rs=) and =$t5= (=rt=). =$s0= was written by =add=, which is now two instructions ahead in =MEM/WB= (~ForwardA = 01~). =$t5= has no hazard (~ForwardB = 00~).
+#+END_SOLUTION
+
+** Question 16
+
+Why must the MIPS Forwarding Unit explicitly check ~EX/MEM.RegisterRd != 0~ and ~MEM/WB.RegisterRd != 0~?
+
+- *a)* Because register =$zero= is only readable in the =WB= stage
+- *b)* Because an instruction such as =add $zero, $t1, $t2= or =sll $zero, $zero, 0= (=nop=) has ~Rd = 0~ and ~RegWrite = 1~; without the guard, a later instruction reading =$zero= would be forwarded a non-zero value instead of =0=
+- *c)* Because ~RegisterRd = 0~ indicates a =sw= instruction that should not forward
+- *d)* Because forwarding from =$zero= causes a structural hazard on the Register File
+
+#+BEGIN_SOLUTION
+*Answer: b.* =$zero= is hardwired to =0=, yet instructions with ~Rd = 0~ and ~RegWrite = 1~ (like =nop=, i.e., =sll $zero, $zero, 0=, or =add $zero, $t1, $t2=) can sit in =EX/MEM= or =MEM/WB=. Without the ~!= 0~ guard, a subsequent instruction reading =$zero= would receive a non-zero forwarded value.
+#+END_SOLUTION
+
+** Question 17
+
+Suppose both =EX/MEM= and =MEM/WB= hold instructions with ~RegWrite = 1~, ~RegisterRd != 0~, and ~RegisterRd == ID/EX.RegisterRs~ (a double data hazard). Which forwarding path must take priority, and why?
+
+- *a)* =MEM/WB= (=01=), because it has already completed memory access
+- *b)* =EX/MEM= (=10=), because it holds the result of the more recent instruction
+- *c)* Neither; the Hazard Detection Unit must stall for 1 cycle
+- *d)* =ID/EX= (=00=), because the Register File already has the latest value
+
+#+BEGIN_SOLUTION
+*Answer: b.* =EX/MEM= holds the immediately preceding (more recent) instruction's result, which supersedes the older value in =MEM/WB=. Thus =EX/MEM= (=10=) must take priority.
+#+END_SOLUTION
+
+** Question 18
+
+When the Load-Use Hazard Detection Unit detects ~ID/EX.MemRead && ((ID/EX.RegisterRt == IF/ID.RegisterRs) || (ID/EX.RegisterRt == IF/ID.RegisterRt))~, what three actions does it take on that cycle?
+
+- *a)* Set ~PCWrite = 0~, ~IF/IDWrite = 0~, and zero the control signals entering =ID/EX=
+- *b)* Set ~PCWrite = 1~, ~IF/ID.Flush = 1~, and forward from =MEM/WB=
+- *c)* Set ~PCWrite = 0~, ~IF/IDWrite = 1~, and disable =RegWrite= in =MEM/WB=
+- *d)* Flush =EX/MEM= and =MEM/WB= while advancing =PC=
+
+#+BEGIN_SOLUTION
+*Answer: a.* Stalling the pipeline for one cycle freezes =PC= (~PCWrite = 0~) and =IF/ID= (~IF/IDWrite = 0~) while inserting a =nop= bubble into =ID/EX= by zeroing its control signals.
+#+END_SOLUTION
+
+** Question 19
+
+A 5-stage MIPS pipeline uses a split-cycle Register File (writes occur in the first half of the clock cycle; reads occur in the second half) and full forwarding. If a =lw= instruction is immediately followed by a dependent =add= instruction, how many stall cycles are still required?
+
+- *a)* =0= stall cycles, because the split-cycle Register File eliminates all RAW hazards
+- *b)* =1= stall cycle, because =lw= produces its loaded value at the end of =MEM=, one cycle too late for the =EX= stage of =add=
+- *c)* =2= stall cycles, because =lw= must reach =WB= before =add= can enter =ID=
+- *d)* =3= stall cycles
+
+#+BEGIN_SOLUTION
+*Answer: b.* A split-cycle Register File resolves WB-to-ID hazards (3 instructions apart), but a =lw= followed immediately by a dependent =add= still requires =1= stall cycle because the loaded data is not ready until the end of =MEM=.
+#+END_SOLUTION
+
+** Question 20
+
+Consider the following code on a 5-stage pipeline with full forwarding and a 1-cycle load-use stall:
+
+#+BEGIN_SRC text
+lw  $t1, 0($t0)
+add $t2, $t1, $t3
+lw  $t4, 4($t0)
+sub $t5, $t4, $t6
+#+END_SRC
+
+If we reorder the instructions without changing program semantics to minimize stalls, which ordering eliminates all load-use stalls?
+
+- *a)* =lw $t1, 0($t0)= ; =lw $t4, 4($t0)= ; =add $t2, $t1, $t3= ; =sub $t5, $t4, $t6=
+- *b)* =add $t2, $t1, $t3= ; =lw $t1, 0($t0)= ; =lw $t4, 4($t0)= ; =sub $t5, $t4, $t6=
+- *c)* =lw $t4, 4($t0)= ; =sub $t5, $t4, $t6= ; =lw $t1, 0($t0)= ; =add $t2, $t1, $t3=
+- *d)* No reordering can eliminate both load-use stalls
+
+#+BEGIN_SOLUTION
+*Answer: a.* Placing the two independent =lw= instructions back-to-back separates each =lw= from its dependent arithmetic instruction by one unrelated instruction, allowing MEM-to-EX forwarding to supply both =$t1= and =$t4= with zero stalls.
+#+END_SOLUTION
+
+** Question 21
+
+A 5-stage MIPS pipeline uses static predict-not-taken for branches. =20%= of all instructions are =beq=, and =50%= of those branches are taken. Assuming base CPI = =1.0= and no data stalls, what is the effective CPI when branches are resolved in =MEM= (3-cycle taken penalty) versus in =ID= (1-cycle taken penalty)?
+
+- *a)* =1.60= (MEM) vs. =1.20= (ID)
+- *b)* =1.30= (MEM) vs. =1.10= (ID)
+- *c)* =1.15= (MEM) vs. =1.05= (ID)
+- *d)* =1.30= (MEM) vs. =1.20= (ID)
+
+#+BEGIN_SOLUTION
+*Answer: b.* Taken branch fraction is $0.20 times 0.50 = 0.10$. In =MEM= (3 stalls): $"CPI" = 1.0 + 0.10 times 3 = 1.30$. In =ID= (1 stall): $"CPI" = 1.0 + 0.10 times 1 = 1.10$.
+#+END_SOLUTION
+
+** Question 22
+
+Suppose branch comparison (~==~) and target calculation are moved into the =ID= stage (with ID-stage forwarding from =EX/MEM= and =MEM/WB=). If =lw $t0, 0($s0)= is immediately followed by =beq $t0, $t1, Label=, how many stall cycles are required before =beq= can resolve in =ID=?
+
+- *a)* =0= stall cycles
+- *b)* =1= stall cycle
+- *c)* =2= stall cycles
+- *d)* =3= stall cycles
+
+#+BEGIN_SOLUTION
+*Answer: c.* =lw= produces =$t0= at the end of =MEM=. For =beq= to read =$t0= via MEM/WB-to-ID forwarding in =ID=, =beq= must wait until =lw= completes =MEM=, requiring =2= stall cycles.
+#+END_SOLUTION
+
+** Question 23
+
+An inner loop executes 4 iterations per outer-loop pass, producing the branch outcome sequence =T, T, T, NT= repeatedly (=T= = taken, =NT= = not taken). In steady state, how many mispredictions per inner-loop pass does a *1-bit* branch predictor suffer?
+
+- *a)* =0=
+- *b)* =1=
+- *c)* =2=
+- *d)* =3=
+
+#+BEGIN_SOLUTION
+*Answer: c.* On the =NT= loop exit, the 1-bit predictor flips to =NT=, causing a misprediction on the next outer-loop entry (=T=), which flips it back to =T=—producing =2= mispredictions per pass (=NT= exit and =T= re-entry).
+#+END_SOLUTION
+
+** Question 24
+
+For the same repeated inner-loop branch outcome sequence =T, T, T, NT=, how many mispredictions per inner-loop pass does a *2-bit saturating counter* branch predictor suffer in steady state?
+
+- *a)* =0=
+- *b)* =1=
+- *c)* =2=
+- *d)* =3=
+
+#+BEGIN_SOLUTION
+*Answer: b.* Starting in =Strongly T= (=11=), the =NT= exit mispredicts once and moves to =Weakly T= (=10=). On the next outer-loop entry (=T=), it predicts =T= correctly and returns to =11=, suffering only =1= misprediction per pass.
+#+END_SOLUTION
+
+** Question 25
+
+On a 5-stage MIPS pipeline with base CPI = =1.0=, =25%= of instructions are =lw=, and =40%= of those =lw= instructions cause a 1-cycle load-use stall. Additionally, =15%= of instructions are =beq=, and =60%= of those branches are mispredicted with a 1-cycle penalty. What is the resulting CPI?
+
+- *a)* =1.15=
+- *b)* =1.19=
+- *c)* =1.25=
+- *d)* =1.34=
+
+#+BEGIN_SOLUTION
+*Answer: b.* $"CPI" = 1.0 + (0.25 times 0.40 times 1) + (0.15 times 0.60 times 1) = 1.0 + 0.10 + 0.09 = 1.19$.
+#+END_SOLUTION
+
+** Question 26
+
+Which pairing correctly matches a program behavior to the type of locality it exploits?
+
+- *a)* Accessing sequential elements of an array =A[i]=, =A[i+1]= exploits temporal locality
+- *b)* Reusing a loop index variable =i= on every iteration exploits spatial locality
+- *c)* Fetching consecutive instructions in a basic block exploits spatial locality; reusing a loop counter exploits temporal locality
+- *d)* Increasing cache associativity primarily exploits spatial locality
+
+#+BEGIN_SOLUTION
+*Answer: c.* Spatial locality refers to accessing nearby addresses (sequential instructions or array elements); temporal locality refers to reusing the same address soon (loop counters or hot variables).
+#+END_SOLUTION
+
+** Question 27
+
+A 32-bit byte-addressed processor has a =16 KB= Direct-Mapped cache with =64-byte= blocks. What are the bit widths of the =(Tag, Index, Offset)= fields?
+
+- *a)* =(18, 8, 6)=
+- *b)* =(20, 6, 6)=
+- *c)* =(16, 10, 6)=
+- *d)* =(18, 10, 4)=
+
+#+BEGIN_SOLUTION
+*Answer: a.* Number of blocks = $2^(14) / 2^6 = 2^8 = 256$, so ~Index = 8~ bits, ~Offset = 6~ bits, and ~Tag = 32 - 8 - 6 = 18~ bits.
+#+END_SOLUTION
+
+** Question 28
+
+A tiny Direct-Mapped cache has =4= one-word blocks, initially all invalid (~Valid = 0~). The processor issues the following *word* address sequence: =0, 4, 0, 8, 4, 0=. How many hits occur, and which word addresses remain in the cache at the end?
+
+- *a)* =1= hit; addresses ={0, 4, 8}=
+- *b)* =2= hits; blocks =0= and =1= hold =8= and =4=
+- *c)* =0= hits; only word =0= remains in block =0=
+- *d)* =3= hits; word =8= remains in block =0=
+
+#+BEGIN_SOLUTION
+*Answer: c.* Because all three word addresses (=0, 4, 8=) are multiples of =4=, every access maps to ~Index = 0 mod 4 = 0~. Each access misses and overwrites block =0= (=0 -> 4 -> 0 -> 8 -> 4 -> 0=), leaving =0= hits and only =0= in block =0=.
+#+END_SOLUTION
+
+** Question 29
+
+A 32-bit byte-addressed processor uses a =32 KB=, =4-way= set-associative cache with =32-byte= blocks. How many sets does the cache have, and what are the =(Tag, Index, Offset)= bit widths?
+
+- *a)* =256= sets; =(19, 8, 5)=
+- *b)* =1024= sets; =(17, 10, 5)=
+- *c)* =256= sets; =(20, 7, 5)=
+- *d)* =512= sets; =(18, 9, 5)=
+
+#+BEGIN_SOLUTION
+*Answer: a.* Total blocks = $2^(15) / 2^5 = 1024$; sets = $1024 / 4 = 256 = 2^8$, so ~Index = 8~ bits, ~Offset = 5~ bits, and ~Tag = 32 - 8 - 5 = 19~ bits.
+#+END_SOLUTION
+
+** Question 30
+
+A loop alternates between reading =A[i]= and =B[i]=, where =A[i]= and =B[i]= map to the exact same index in a Direct-Mapped cache, causing every access to evict the other ("ping-pong" thrashing). Which category of the 3Cs do these misses belong to, and what is the most direct fix?
+
+- *a)* Compulsory misses; increase block size
+- *b)* Capacity misses; switch to write-through
+- *c)* Conflict misses; increase associativity (e.g., to 2-way set-associative)
+- *d)* Conflict misses; decrease cache size
+
+#+BEGIN_SOLUTION
+*Answer: c.* Alternating evictions between two addresses that map to the same set are *conflict misses*. Increasing associativity to at least 2-way lets both blocks coexist in the same set.
+#+END_SOLUTION
+
+** Question 31
+
+Keeping total cache capacity constant, why does increasing the block size beyond an optimal threshold eventually *increase* the cache miss rate?
+
+- *a)* Larger blocks eliminate spatial locality
+- *b)* Larger blocks reduce the total number of blocks in the cache, increasing conflict and capacity misses ("cache pollution")
+- *c)* Larger blocks require more tag bits per block, shrinking the data array
+- *d)* Larger blocks force the cache to use write-through instead of write-back
+
+#+BEGIN_SOLUTION
+*Answer: b.* For a fixed cache size, larger blocks mean fewer total blocks in the cache, which increases conflict and capacity misses when working-set items compete for fewer slots.
+#+END_SOLUTION
+
+** Question 32
+
+Which statement accurately contrasts a *Write-Back + Write-Allocate* cache with a *Write-Through + Non-Write-Allocate* cache?
+
+- *a)* Write-Back requires a Dirty bit per block and only updates main memory upon eviction of a dirty block; Write-Allocate loads the missed block into the cache on a write miss
+- *b)* Write-Through requires a Dirty bit per block; Non-Write-Allocate loads the missed block into the cache on a write miss
+- *c)* Write-Back updates main memory on every store; Non-Write-Allocate bypasses the cache on write hits
+- *d)* Write-Through never stalls the CPU on stores, even without a write buffer
+
+#+BEGIN_SOLUTION
+*Answer: a.* Write-Back tracks modified blocks with a Dirty bit and writes them to memory only when evicted; Write-Allocate fetches the missed block into the cache on a write miss.
+#+END_SOLUTION
+
+** Question 33
+
+A two-level cache hierarchy has an L1 hit time of =1= cycle, an L1 miss rate of =5%=, an L2 hit time of =12= cycles, an L2 local miss rate of =20%=, and a main memory miss penalty of =100= cycles. What is the Average Memory Access Time (AMAT)?
+
+- *a)* =1.60= cycles
+- *b)* =2.20= cycles
+- *c)* =2.60= cycles
+- *d)* =3.60= cycles
+
+#+BEGIN_SOLUTION
+*Answer: c.* $"AMAT" = 1 + 0.05 times (12 + 0.20 times 100) = 1 + 0.05 times 32 = 2.60$ cycles.
+#+END_SOLUTION
+
+** Question 34
+
+A processor has a base CPI (with ideal caches) of =1.2=. The instruction cache miss rate is =2%=, the data cache miss rate is =6%=, =30%= of all instructions are loads/stores, and the miss penalty for both caches is =50= cycles. What is the actual CPI including memory stalls?
+
+- *a)* =2.10=
+- *b)* =2.20=
+- *c)* =3.10=
+- *d)* =5.20=
+
+#+BEGIN_SOLUTION
+*Answer: c.* I-cache stalls = $1.0 times 0.02 times 50 = 1.00$; D-cache stalls = $0.30 times 0.06 times 50 = 0.90$. Total $"CPI" = 1.2 + 1.00 + 0.90 = 3.10$.
+#+END_SOLUTION
+
+** Question 35
+
+A =64 KB=, =2-way= set-associative *Write-Back* cache uses =64-byte= blocks and a 32-bit byte address. Including Valid and Dirty bits, how many total SRAM bits are required to implement the entire cache?
+
+- *a)* =541,696= bits
+- *b)* =543,744= bits
+- *c)* =524,288= bits
+- *d)* =544,768= bits
+
+#+BEGIN_SOLUTION
+*Answer: b.* Blocks = $2^(16) / 2^6 = 1024$; sets = $1024 / 2 = 512 = 2^9$ (~Index = 9~, ~Offset = 6~, ~Tag = 17~). Each block needs $64 times 8 + 17 + 1("Valid") + 1("Dirty") = 531$ bits, totaling $1024 times 531 = 543,744$ bits.
+#+END_SOLUTION
+
+* Part B: Pre-Midterm and Stack Integration (Q36–Q45)
+
+** Question 36
+
+A non-leaf MIPS procedure =foo= executes =jal bar= without first saving =$ra= onto the stack. When =bar= executes =jr $ra= and returns to =foo=, what happens when =foo= later executes =jr $ra=?
+
+- *a)* =foo= returns normally to its caller because =jal= pushes =$ra= onto a hardware stack
+- *b)* =foo= jumps back to the instruction immediately after =jal bar= inside =foo=, creating an infinite loop
+- *c)* The processor raises an invalid-opcode exception
+- *d)* =$ra= automatically reverts to its previous value on =jr=
+
+#+BEGIN_SOLUTION
+*Answer: b.* =jal bar= overwrites =$ra= with the address of the instruction following =jal bar= inside =foo=. When =foo= later executes =jr $ra=, it jumps back into itself in an infinite loop.
+#+END_SOLUTION
+
+** Question 37
+
+A MIPS callee function uses =$s0=, =$s1=, and =$t0=, and calls another helper function. Following MIPS calling conventions and a downward-growing stack (=$sp=), how many bytes minimum should it allocate on the stack, and which registers must it save and restore?
+
+- *a)* =12= bytes; save =$s0=, =$s1=, and =$ra=
+- *b)* =16= bytes; save =$s0=, =$s1=, =$t0=, and =$ra=
+- *c)* =8= bytes; save =$t0= and =$ra=
+- *d)* =4= bytes; save only =$ra=
+
+#+BEGIN_SOLUTION
+*Answer: a.* Under MIPS conventions, the callee must preserve =$s0=, =$s1=, and =$ra= (since it calls a helper), requiring ~3 * 4 = 12~ bytes minimum (=$t0= is caller-saved).
+#+END_SOLUTION
+
+** Question 38
+
+In 32-bit two's complement arithmetic, when does signed addition (=add=) produce arithmetic overflow?
+
+- *a)* Whenever the carry-out of the most significant bit (MSB) is =1=
+- *b)* Whenever two operands of the same sign are added and the result has the opposite sign (equivalently, ~CarryIn_MSB != CarryOut_MSB~)
+- *c)* Whenever two operands of opposite signs are added
+- *d)* Whenever the result is negative
+
+#+BEGIN_SOLUTION
+*Answer: b.* Signed addition overflows if and only if two same-sign operands yield a result of the opposite sign, which is equivalent to ~CarryIn_MSB != CarryOut_MSB~.
+#+END_SOLUTION
+
+** Question 39
+
+After executing the two instructions below on a MIPS processor, what are the 32-bit hexadecimal values in =$t0= and =$t1=?
+
+#+BEGIN_SRC text
+addi $t0, $zero, 0xFFFF
+ori  $t1, $zero, 0xFFFF
+#+END_SRC
+
+- *a)* ~$t0 = 0xFFFFFFFF~, ~$t1 = 0x0000FFFF~
+- *b)* ~$t0 = 0x0000FFFF~, ~$t1 = 0x0000FFFF~
+- *c)* ~$t0 = 0xFFFFFFFF~, ~$t1 = 0xFFFFFFFF~
+- *d)* ~$t0 = 0x0000FFFF~, ~$t1 = 0xFFFFFFFF~
+
+#+BEGIN_SOLUTION
+*Answer: a.* =addi= sign-extends the 16-bit immediate =0xFFFF= to =0xFFFFFFFF= (=-1=), whereas logical =ori= zero-extends =0xFFFF= to =0x0000FFFF=.
+#+END_SOLUTION
+
+** Question 40
+
+The 32-bit word =0x12345678= is stored at word-aligned byte address =0x1000=. What byte value is stored at address =0x1001= in a *Little-Endian* system versus a *Big-Endian* system?
+
+- *a)* Little-Endian: =0x34=; Big-Endian: =0x56=
+- *b)* Little-Endian: =0x56=; Big-Endian: =0x34=
+- *c)* Little-Endian: =0x78=; Big-Endian: =0x12=
+- *d)* Little-Endian: =0x12=; Big-Endian: =0x78=
+
+#+BEGIN_SOLUTION
+*Answer: b.* In Little-Endian, the least-significant byte (=0x78=) is at =0x1000=, so =0x1001= holds =0x56=. In Big-Endian, the most-significant byte (=0x12=) is at =0x1000=, so =0x1001= holds =0x34=.
+#+END_SOLUTION
+
+** Question 41
+
+A =beq $t0, $t1, Loop= instruction is located at address =0x00400020=, and the label =Loop= is at address =0x00400010=. What is the 16-bit hexadecimal immediate field encoded in the =beq= instruction?
+
+- *a)* =0xFFFC=
+- *b)* =0xFFFB=
+- *c)* =0xFFEC=
+- *d)* =0x0005=
+
+#+BEGIN_SOLUTION
+*Answer: b.* $"PC" + 4 = "0x00400024"$. Byte offset = $"0x00400010" - "0x00400024" = -20$ bytes, so word offset = $-20 / 4 = -5$, which is =0xFFFB= in 16-bit two's complement.
+#+END_SOLUTION
+
+** Question 42
+
+A =j Target= instruction is located at ~PC = 0x10000008~, and its 26-bit target field is =0x0400010=. What is the 32-bit target address jumped to?
+
+- *a)* =0x01000040=
+- *b)* =0x11000040=
+- *c)* =0x10400010=
+- *d)* =0x10000040=
+
+#+BEGIN_SOLUTION
+*Answer: b.* ~PC + 4 = 0x1000000C~ supplies the upper 4 bits (=0x1=). Shifting the 26-bit target =0x0400010= left by 2 gives =0x01000040=. Combining them yields =0x11000040=.
+#+END_SOLUTION
+
+** Question 43
+
+In IEEE 754 single-precision (32-bit) floating-point representation (=1= sign bit, =8= exponent bits, =23= fraction bits), which pattern represents *NaN* (Not a Number)?
+
+- *a)* ~Exponent = 0x00~, ~Fraction = 0~
+- *b)* ~Exponent = 0x00~, ~Fraction != 0~
+- *c)* ~Exponent = 0xFF~, ~Fraction = 0~
+- *d)* ~Exponent = 0xFF~, ~Fraction != 0~
+
+#+BEGIN_SOLUTION
+*Answer: d.* In IEEE 754, ~Exponent = 0xFF~ (=255=) with ~Fraction != 0~ encodes =NaN= (while ~Fraction = 0~ encodes =±∞=; ~Exponent = 0x00~ encodes =±0= or subnormals).
+#+END_SOLUTION
+
+** Question 44
+
+A new compiler and microarchitecture change reduces dynamic instruction count (=IC=) by =20%=, increases =CPI= by =25%=, and raises clock frequency from =2.0 GHz= to =2.5 GHz=. What is the overall speedup in CPU execution time?
+
+- *a)* =1.00x= (no change)
+- *b)* =1.20x=
+- *c)* =1.25x=
+- *d)* =1.56x=
+
+#+BEGIN_SOLUTION
+*Answer: c.* Baseline $"Time" = 1.0 times 1.0 / 2.0 = 0.50$ units (relative). New $"Time" = 0.80 times 1.25 / 2.5 = 1.00 / 2.5 = 0.40$ units. Speedup = $0.50 / 0.40 = 1.25"x"$.
+#+END_SOLUTION
+
+** Question 45
+
+A program spends =60%= of its original execution time in a floating-point kernel. If a hardware accelerator speeds up that kernel by =4x= (leaving the remaining =40%= unchanged), what is the overall program speedup according to Amdahl's Law?
+
+- *a)* =1.50x=
+- *b)* =1.82x=
+- *c)* =2.40x=
+- *d)* =2.50x=
+
+#+BEGIN_SOLUTION
+*Answer: b.* By Amdahl's Law, $"Speedup" = 1 / ((1 - 0.60) + 0.60 / 4) = 1 / (0.40 + 0.15) = 1 / 0.55 approx 1.82"x"$.
+#+END_SOLUTION
+
+#+NAME: ex-mcq-endian-probe
+#+EXERCISE: Exercise F2 — Verify big-endian byte order with sw and lbu
+#+CHECK: 17 34 51 68
+#+BEGIN_SRC mips
+.data
+buf: .word 0
+
+.text
+main:
+    la   $t0, buf
+    li   $t1, 0x11223344
+    sw   $t1, 0($t0)
+    lbu  $a0, 0($t0)
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    lbu  $a0, 1($t0)
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    lbu  $a0, 2($t0)
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    lbu  $a0, 3($t0)
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+    li   $v0, 10
+    syscall
+#+END_SRC
+#+RESULTS:
+: 17 34 51 68
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026) — Lectures 2–8, LX, Tutorials 1–10, Labs 1–4, Homework 1 & 2
+Patterson & Hennessy, Computer Organization and Design (MIPS Edition), Chapters 1–5
+#+END_SRC

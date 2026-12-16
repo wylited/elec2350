@@ -13,7 +13,7 @@ Addition and subtraction finish in a single ALU pass, so a 32-bit processor comp
 
 ** Paper-and-pencil binary multiply
 
-Multiplying an ~N=-bit multiplicand by an =M=-bit multiplier produces a product up to NOT N + MNOT  bits wide. For 32-bit MIPS operands, the full product requires 64 bits. In binary, each multiplier bit is either =0~ or =1=, so every partial product is either zero or a left-shifted copy of the multiplicand. Summing those shifted copies yields the final product.
+Multiplying an $N$-bit multiplicand by an $M$-bit multiplier produces a product up to $N + M$ bits wide. For 32-bit MIPS operands, the full product requires 64 bits. In binary, each multiplier bit is either =0= or =1=, so every partial product is either zero or a left-shifted copy of the multiplicand. Summing those shifted copies yields the final product.
 
 Because hardware adders operate on two operands at a time rather than summing 32 rows simultaneously, a sequential multiplier accumulates partial products into a running Product register across 32 clock cycles.
 
@@ -21,7 +21,6 @@ Because hardware adders operate on two operands at a time rather than summing 32
 
 The baseline sequential multiplier uses a 64-bit Multiplicand register (loaded in the lower 32 bits), a 64-bit ALU, a 64-bit Product register initialized to =0=, and a 32-bit Multiplier register. Each of the 32 iterations tests bit 0 of the Multiplier, conditionally adds the Multiplicand into Product, shifts Multiplicand left by 1, and shifts Multiplier right by 1. At 4 to 5 micro-operations per iteration, a 32-bit multiply takes 128 to 160 steps.
 
-#+NAME: seq-mult-diagram
 #+NAME: fig-shift-add-multiplier
 #+CAPTION: 32-bit shift-and-add multiplier datapath and control loop.
 #+BEGIN_SRC typst :results svg
@@ -782,7 +781,7 @@ int main(void) {
 #+BEGIN_HINT
 Write $-0.75$ in normalized binary scientific notation: $-0.75 = -1.5 times 2^(-1)$.
 - *Sign bit:* negative $->$ =1=.
-- *Biased exponent:* $127 + (-1) = 126 =$ =0x7E= = =01111110=.
+- *Biased exponent:* $127 + (-1) = 126$ =0x7E= = =01111110=.
 - *Fraction:* $1.5 = 1.1_2$, so drop the implicit leading 1 to get =100...0= (23 bits).
 - *Pack into hex:* =1 01111110 1000...0= groups into =1011 1111 0100 0000 ...= $->$ =0xBF400000=.
 #+END_HINT

@@ -99,6 +99,13 @@ export function isTypstDiagram(node: { lang: string; headers: string }): boolean
   return /(?:^|\s):results\s+svg\b|(?:^|\s):file\s+\S+/.test(node.headers);
 }
 
+/** One inline construct the renderer and math collector both honor. */
+export type OrgInlineToken =
+  | { kind: 'text'; text: string }
+  | { kind: 'link'; target: string; label: string }
+  | { kind: 'emphasis'; marker: '*' | '/'; inner: string }
+  | { kind: 'code'; marker: '=' | '~'; body: string };
+
 /**
  * Split org inline text into literal text and math. Code/verbatim spans are
  * copied verbatim (a `$` inside `=…=` is not math), `\$` is a literal dollar,
@@ -123,10 +130,10 @@ export function splitTypstMath(text: string): TypstTextPart[] {
       continue;
     }
     if (c === '=' || c === '~') {
-      const close = findCodeClose(text, i);
-      if (close !== -1) {
-        buf += text.slice(i, close + 1);
-        i = close + 1;
+      const span = findInlineSpanAt(text, i);
+      if (span !== null) {
+        buf += text.slice(i, span.end);
+        i = span.end;
         continue;
       }
     }
@@ -135,33 +142,15 @@ export function splitTypstMath(text: string): TypstTextPart[] {
       i++;
       continue;
     }
-    const display = text[i + 1] === '$';
-    const open = display ? i + 2 : i + 1;
-    if (open >= text.length) {
-      buf += c;
-      i++;
-      continue;
-    }
-    // Inline math may not be space-padded ($ x $ is not math); display math
-    // conventionally is ($$ x $$), so only trim its source at the end.
-    if (!display && ORG_MATH_OPEN_BLOCKED.test(text[open]!)) {
-      buf += c;
-      i++;
-      continue;
-    }
-    const close = findMathClose(text, open, display);
-    if (close === -1) {
+    const math = findMathSpanAt(text, i);
+    if (math === null) {
       buf += c;
       i++;
       continue;
     }
     flush();
-    parts.push({
-      kind: 'math',
-      src: text.slice(open, close),
-      display,
-    });
-    i = close + (display ? 2 : 1);
+    parts.push({ kind: 'math', src: math.src, display: math.display });
+    i = math.end;
   }
   flush();
   return parts;
@@ -177,7 +166,7 @@ export function splitTypstMath(text: string): TypstTextPart[] {
  */
 const ORG_MATH_OPEN_BLOCKED = /[\s,.;]/;
 const ORG_MATH_CLOSE_BEFORE = /[\s,.]/;
-const ORG_MATH_AFTER = /^$|[\s.,;:!?'"()[\]{}<>]/;
+const ORG_MATH_AFTER = /^$|[\s.,;:!?'"()[\]{}<>-]/;
 
 /** Index of the closing `$`/`$$` for a math span starting at `from`. */
 function findMathClose(text: string, from: number, display: boolean): number {
@@ -209,66 +198,171 @@ function findMathClose(text: string, from: number, display: boolean): number {
   return -1;
 }
 
-/** Index of the org code/verbatim span's closing marker, or -1. */
-function findCodeClose(text: string, start: number): number {
+/** A complete math span starting at `start`, or null. */
+function findMathSpanAt(
+  text: string,
+  start: number,
+): { src: string; display: boolean; end: number } | null {
+  if (text[start] !== '$') return null;
+  const display = text[start + 1] === '$';
+  const open = display ? start + 2 : start + 1;
+  if (open >= text.length) return null;
+  // Inline math may not be space-padded ($ x $ is not math); display math
+  // conventionally is ($$ x $$), so only trim its source at the end.
+  if (!display && ORG_MATH_OPEN_BLOCKED.test(text[open]!)) return null;
+  const close = findMathClose(text, open, display);
+  if (close === -1) return null;
+  return {
+    src: text.slice(open, close),
+    display,
+    end: close + (display ? 2 : 1),
+  };
+}
+
+/** True when text after a candidate `=` looks like the expression goes on
+ *  (`=y += 1=`, `=a <= b=`), as opposed to `=ID*= / =IF*=` where the span
+ *  genuinely ends in an operator character. */
+function continuesAfterEq(text: string, after: number): boolean {
+  return /^\s*(?:[\w(["'$~!]|[+-](?=[\w(.\d]))/.test(text.slice(after));
+}
+
+/** Index of a code/verbatim span's closing marker, or -1. */
+function findCodeSpanClose(text: string, start: number): number {
   const marker = text[start]!;
-  const prev = start > 0 ? text[start - 1]! : '';
-  if (/[\w/]/.test(prev)) return -1; // org: an opening marker follows no word char
-  if (start + 1 >= text.length || /\s/.test(text[start + 1]!)) return -1;
   for (let i = start + 2; i < text.length; i++) {
     if (text[i] !== marker) continue;
     const next = i + 1 < text.length ? text[i + 1]! : '';
-    if (/[\w/([{"'+\-]/.test(next) || /\s/.test(text[i - 1]!)) continue;
-    if (marker !== '=') return i;
-    // An operator's `=` is content (`=a == b=`, `=x += 1=`); a span may still
-    // end after one (`=[a-z]+=`, `=a != b= and`), so only skip the spaced form.
-    if (next === '=' || (/\s|$/.test(next) && CODE_OP_PREV.test(text[i - 1]!))) continue;
+    const before = text[i - 1]!;
+    // Org: a closing marker cannot follow whitespace.
+    if (/\s/.test(before)) continue;
+    if (marker === '~') {
+      // Verbatim cannot contain `~`: the first candidate ends it or invalidates it.
+      return /[\w/]/.test(next) ? -1 : i;
+    }
+    // `=`: a `=` is content when the expression continues around it.
+    // Word, bracket, quote, sign, or an open parenthesis as the first body
+    // character means an operand follows (`=f(x=[])=`, `=a == b=`).
+    if (/[\w/]/.test(next)) {
+      // `=slt=/=slti=`: this `=` closes before another code span.
+      if (next !== '/' || (text[i + 2] !== '=' && text[i + 2] !== '~')) continue;
+    }
+    if (next === '=') continue;
+    if (next === '(' || next === '[' || next === '{' || next === '"' || next === "'") continue;
+    if ((next === '+' || next === '-') && /\d/.test(text[i + 2] ?? '')) continue;
+    const prev2 = i > 1 ? text[i - 2]! : '';
+    // A spaced binary operator's `=` is content (`=x &&= y=`), while `=&&=`
+    // and `=||=` can end right after the operator.
+    const continues = continuesAfterEq(text, i + 1);
+    if (continues && before === '&' && prev2 === '&' && i > 2 && /\s/.test(text[i - 3]!)) continue;
+    if (continues && before === '|' && prev2 === '|' && i > 2 && /\s/.test(text[i - 3]!)) continue;
+    if (continues && '%&|^:'.includes(before) && /\s/.test(prev2)) continue;
+    // An arithmetic operator inside a longer body continues the expression
+    // (`=a == b=`, `=y += 1=`), but a one-character operator (`=<=`, `=!=`)
+    // is the whole code span, and a span may end in an operator (`=ID*=`).
+    if (continues && '=!<>+*/-'.includes(before) && i > start + 2) continue;
     return i;
   }
   return -1;
 }
 
-/** Characters that make a preceding `=` part of an operator (`+=`, `<=`). */
-const CODE_OP_PREV = /[=!<>+\-*/%&|^:]/;
-/**
- * A `=` that is code content, not a span close: preceded by whitespace, by an
- * operator whose `=` continues (`+= `), or followed by something that starts
- * an operand (`=`, a word, `/`, a bracket, a quote, `-`, `+`) rather than by
- * the space or punctuation that ends a span.
- */
-const CODE_BODY_EQ =
-  "(?<=\\s)=|(?<=[=!<>+\\-*/%&|^:])=(?=\\s|$)|=(?=[=\\w/(\\[{\"'+-])";
-/**
- * One `=code=` span. A `=` ends it only when nothing suggests the expression
- * continues: `=a == b=`, `=x += 1=`, `=nums = [1, 2]=` and
- * `=round(x, ndigits=None)=` all stay whole. Shared with the renderer.
- */
-export const RE_CODE_SPAN_SRC =
-  `=[^=\\s](?:[^=]|${CODE_BODY_EQ})*(?<!\\s)=(?![\\w/])`;
+/** A code/verbatim/emphasis span starting at `start`, without marker contents. */
+function findInlineSpanAt(
+  text: string,
+  start: number,
+): { marker: '*' | '/' | '=' | '~'; end: number } | null {
+  const marker = text[start] as '*' | '/' | '=' | '~';
+  const prev = start > 0 ? text[start - 1]! : '';
+  const first = text[start + 1];
+  if (first === undefined) return null;
+  if (marker === '*' || marker === '/') {
+    if (/[\w/]/.test(prev)) return null;
+    if (/\s/.test(first) || first === marker) return null;
+    for (let i = start + 2; i < text.length; i++) {
+      if (text[i] !== marker) continue;
+      const next = text[i + 1] ?? '';
+      return /[\w/]/.test(next) ? null : { marker, end: i + 1 };
+    }
+    return null;
+  }
+  if (/\s/.test(first) || first === marker) return null;
+  if (/\w/.test(prev)) return null;
+  const close = findCodeSpanClose(text, start);
+  return close === -1 ? null : { marker, end: close + 1 };
+}
+
+// Org link: `[[target]]` or `[[target][description]]`. Targets and
+// descriptions cannot contain `[`/`]`; that is org's own limitation.
+const RE_LINK = /\[\[([^\[\]]+)\](?:\[([^\]]*)\])?\]/;
 
 /**
- * Org inline markup, mirrors `render.ts`'s RE_LINK / RE_INLINE exactly. The
- * link alternative comes first so a span that both sides can see is read as
- * a link; groups 1/2 are the link target and description, group 3 is one
- * emphasis span. Border rules are copied verbatim: an opening marker may not
- * follow a word character or `/`, a closing marker may not precede one.
+ * Scan org inline text from left to right into links, emphasis, code spans,
+ * and literal runs. A construct wins when its opening marker is reached first;
+ * literal runs may still contain math/escapes for the math splitter. This is
+ * the single grammar the renderer and the Typst collector both use.
  */
-const RE_MARKUP = new RegExp(
-  `\\[\\[([^\\[\\]]+)\\](?:\\[([^\\]]*)\\])?\\]` +
-    `|(?<![\\w/])(\\*[^*\\s][^*]*\\*|\\/[^/\\s][^/]*\\/|${RE_CODE_SPAN_SRC}|~[^~\\s][^~]*~)(?![\\w/])`,
-  'g',
-);
+export function scanOrgInline(text: string): OrgInlineToken[] {
+  const tokens: OrgInlineToken[] = [];
+  let last = 0;
+  let i = 0;
+  const flush = (end: number): void => {
+    if (end > last) tokens.push({ kind: 'text', text: text.slice(last, end) });
+  };
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '\\' && text[i + 1] === '$') {
+      i += 2;
+      continue;
+    }
+    if (c === '$') {
+      // Math protects its contents from emphasis/code/link syntax.
+      const math = findMathSpanAt(text, i);
+      if (math !== null) {
+        i = math.end;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (c === '[' && text.startsWith('[[', i)) {
+      const m = RE_LINK.exec(text.slice(i));
+      if (m !== null && m.index === 0) {
+        flush(i);
+        const target = m[1]!;
+        const desc = m[2];
+        // org's default description hides the file: scheme; an empty
+        // `[[target][]]` falls back to the target instead of an empty label.
+        const label = desc !== undefined && desc !== ''
+          ? desc
+          : target.replace(/^file:/i, '');
+        tokens.push({ kind: 'link', target, label });
+        i += m[0].length;
+        last = i;
+        continue;
+      }
+    }
+    if (c === '*' || c === '/' || c === '=' || c === '~') {
+      const span = findInlineSpanAt(text, i);
+      if (span !== null) {
+        flush(i);
+        const inner = text.slice(i + 1, span.end - 1);
+        if (span.marker === '*' || span.marker === '/') {
+          tokens.push({ kind: 'emphasis', marker: span.marker, inner });
+        } else {
+          tokens.push({ kind: 'code', marker: span.marker, body: inner });
+        }
+        i = span.end;
+        last = i;
+        continue;
+      }
+    }
+    i++;
+  }
+  flush(text.length);
+  return tokens;
+}
 
 /**
- * The link alternative of RE_MARKUP, used only to reject an emphasis
- * candidate that crosses a link: `render.ts` extracts links first, so
- * `=see $x$ [[page]]=` is not a code span there (the `$x$` is math), and an
- * emphasis span that swallows a link must be re-scanned rather than skipped.
- */
-const RE_LINK_SPAN = /\[\[[^\[\]]+\](?:\[[^\]]*\])?\]/;
-
-/**
- * Report the formulas in one link- and emphasis-free run of org text.
+ * Report the formulas in one literal run of org text.
  */
 function addMathRuns(
   run: string,
@@ -281,48 +375,19 @@ function addMathRuns(
 
 /**
  * Report every formula a browser would render from one org inline text.
- * Mirrors `renderInline` step for step: links first (the label is inline
- * content — the description if present, otherwise the target without its
- * `file:` scheme), then emphasis on each link-free run (`*`/`/` recurse,
- * `=`/`~` stay literal), then `splitTypstMath` on every remaining run.
+ * Mirrors `renderInline` step for step: links, emphasis and code spans use
+ * the same scanner; emphasis and link labels recurse; code/verbatim text is
+ * literal (no dollars become math).
  */
 function addTypstMath(
   text: string,
   add: (src: string, display: boolean) => void,
 ): void {
-  // Local stateful RegExp per call so recursion never clobbers lastIndex.
-  const re = new RegExp(RE_MARKUP.source, 'g');
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const start = m.index;
-    const end = start + m[0].length;
-    if (m[3] === undefined) {
-      addMathRuns(text.slice(last, start), add);
-      // Only the label is inline content; a bare target is not. With no
-      // (or empty) description org renders the target itself as the label
-      // (minus the `file:` scheme), and `renderInline` scans that label.
-      const desc = m[2];
-      const label = desc !== undefined && desc !== '' ? desc : m[1]!.replace(/^file:/i, '');
-      addTypstMath(label, add);
-      last = end;
-      continue;
-    }
-    const span = m[3]!;
-    const marker = span[0]!;
-    if (RE_LINK_SPAN.test(span)) {
-      // render.ts splits the run at the link before emphasis is considered,
-      // so this candidate is not emphasis at all. Restart one character in
-      // and let the link (and any valid emphasis inside) be found.
-      re.lastIndex = start + 1;
-      continue;
-    }
-    addMathRuns(text.slice(last, start), add);
-    if (marker === '*' || marker === '/') addTypstMath(span.slice(1, -1), add);
-    // `=` and `~` are literal: a `$` inside them is never math.
-    last = end;
+  for (const token of scanOrgInline(text)) {
+    if (token.kind === 'text') addMathRuns(token.text, add);
+    else if (token.kind === 'link') addTypstMath(token.label, add);
+    else if (token.kind === 'emphasis') addTypstMath(token.inner, add);
   }
-  addMathRuns(text.slice(last), add);
 }
 
 /** All text-bearing inline content in an org node, in document order. */

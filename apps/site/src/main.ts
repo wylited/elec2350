@@ -27,6 +27,9 @@ const PAGE_ORDER = [
   'multicycle-and-pipelining',
   'pipeline-hazards-and-forwarding',
   'memory-hierarchy-and-finals-gym',
+  'finals-mcq-bank',
+  'finals-tf-bank',
+  'finals-long-questions',
 ] as const;
 
 // Every lesson is one .org file in src/pages; the nav title comes from its

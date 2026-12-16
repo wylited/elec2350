@@ -1,8 +1,8 @@
 # Computer Organization (ELEC2350)
 
 A fully client-side interactive study site for HKUST **ELEC2350: Introduction
-to Computer Organization and Design** (MIPS32 + C). Fourteen literate Org-mode
-guides interleave explanations, ASCII datapath diagrams, worked exam drills,
+to Computer Organization and Design** (MIPS32 + C). Seventeen literate Org-mode
+guides interleave explanations, datapath diagrams, worked exam drills,
 and editable code blocks that run live in the browser — driving a live MIPS32
 register, disassembly, memory, and console panel alongside a WebAssembly C
 compiler.
@@ -32,7 +32,7 @@ order).
 Everything is local: `@didact/core` parses the Org subset, owns the block
 runtime and panel host, and supplies the textbook-light theme.
 
-## Curriculum (14 Pages)
+## Curriculum (17 Pages)
 
 Pages live in `apps/site/src/pages/*.org` and follow the sequence in
 `PAGE_ORDER` (`apps/site/src/main.ts`); see [CONTENT.md](./CONTENT.md) for the
@@ -52,11 +52,14 @@ full syllabus mapping.
 12. `multicycle-and-pipelining.org` — 10-state multi-cycle FSM, 5-stage pipeline, register bit widths, throughput vs latency
 13. `pipeline-hazards-and-forwarding.org` — Structural/data/control hazards, forwarding & HDU equations, branch prediction, Lab 4
 14. `memory-hierarchy-and-finals-gym.org` — Direct-mapped & set-associative caches, AMAT, split I/D CPI, 5-shape finals gym
+15. `finals-mcq-bank.org` — 45 worked multiple-choice questions with collapsible solutions
+16. `finals-tf-bank.org` — 100 true/false verification statements with explanations
+17. `finals-long-questions.org` — 5 multi-part long-form exam questions with hints and full solutions
 
 ## Layout
 
 ```
-apps/site/             index.html, 14 ELEC2350 .org pages, typst pipeline, kernels
+apps/site/             index.html, 17 ELEC2350 .org pages, typst pipeline, kernels
 packages/core/         org parser, block editor/runtime, site chrome, theme (from didact)
 packages/kernel-asm64/ x86-64 Unicorn/Keystone/Capstone kernel
 packages/kernel-c/     WebAssembly clang/LLVM C kernel
@@ -73,7 +76,18 @@ pnpm preview   # serve the built site
 pnpm typecheck
 pnpm test
 pnpm lint
+pnpm typst:check
 ```
+
+## Deployment
+
+GitHub Actions deploys the site to GitHub Pages on every push to `main` (and
+via manual `workflow_dispatch`). In the repository settings, set **Pages →
+Build and deployment → Source** to **GitHub Actions**; the workflow builds
+`apps/site/dist` and publishes it. Vite uses relative `base: './'` asset paths,
+so the same build works from a project page such as `/elec2350/` without
+configuration changes. A separate CI workflow runs typecheck, lint, tests,
+Typst validation, and the production build on pushes and pull requests.
 
 ## Updating the didact framework
 

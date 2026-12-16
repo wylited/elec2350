@@ -9,7 +9,7 @@ Hardware stores every integer as a fixed-width vector of bits. The bit pattern a
 - Hardware reuses one binary adder for both addition and subtraction by feeding =B_i XOR Sub= and =C_0 = Sub= into a ripple-carry chain—the exact ALU core driving [[mips-isa-and-arithmetic]] and [[single-cycle-datapath-and-control]].
 - Signed overflow is *not* carry-out: it happens if and only if $C_"in" != C_"out"$ at the sign bit ($V = C_(n-1) plus.o C_n$), which equals adding two same-sign numbers and getting the opposite sign; unsigned wrap-around checks $C_"out"$ instead (and carries forward into [[multiply-divide-and-ieee754]]).
 
-#+CAPTION: 8-bit two's complement bit weights: only the MSB is negative (-128), making negation ~x + 1.
+#+CAPTION: 8-bit two's complement bit weights: only the MSB is negative (-128), making negation =~x + 1=.
 #+BEGIN_SRC typst :results svg
 #set page(width: auto, height: auto, margin: 12pt)
 #set text(size: 8.5pt)
@@ -560,7 +560,7 @@ int main(void) {
 
 * Signed overflow and MIPS32 integer arithmetic
 
-#+CAPTION: 4-bit ripple-carry adder-subtractor: setting Sub = 1 inverts B and injects C_0 = 1 to compute A + (~B + 1) = A - B.
+#+CAPTION: 4-bit ripple-carry adder-subtractor: setting =Sub = 1= inverts =B= and injects =C_0 = 1= to compute =A + (~B + 1) = A - B=.
 #+BEGIN_SRC typst :results svg
 #import "@preview/fletcher:0.5.8" as fletcher: diagram, node, edge
 
@@ -865,7 +865,7 @@ main:
 #+RESULTS:
 : -1 65535
 
-Replacing =addiu= with =add= on =0x7FFFFFFF + 1= raises a signed overflow trap. The CPU aborts the instruction before writing =$t2= and never executes the exit syscall, so no output is printed.
+Replacing =addiu= with =add= on =0x7FFFFFFF + 1= raises a signed overflow trap. The CPU aborts the instruction before writing =$t2= and never executes the exit syscall, so no output is printed; the kernel reports =line 7: add $t2, $t0, $t1: add overflowed — 2147483647 + 1 does not fit in a signed 32-bit register (use the u-form to wrap)=.
 
 #+NAME: mips-overflow-trap
 #+BEGIN_SRC mips

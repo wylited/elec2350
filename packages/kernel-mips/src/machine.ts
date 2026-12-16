@@ -1,7 +1,8 @@
 // MIPS32 interpreter: fetch–decode–execute.
 //
 // The machine is honest about the under-the-hood view: `.text` words are
-// written into (little-endian) memory and every step *fetches* the word at
+// written into memory in the configured byte order (big-endian by default)
+// and every step *fetches* the word at
 // pc and decodes its op/rs/rt/rd/shamt/funct fields — the listing's encoded
 // column is exactly what executes. No branch delay slots (MARS/SPIM default
 // teaching mode): a taken branch moves pc to the target immediately, and
@@ -32,6 +33,7 @@ export interface MachineOptions {
   textBase?: number;
   dataBase?: number;
   entry?: number;
+  /** Byte order for .data and sub-word access (default `'big'`). */
   endian?: Endian;
   dialect?: Dialect;
 }
@@ -80,7 +82,7 @@ export class MipsMachine {
     this.textBase = options.textBase ?? TEXT_BASE;
     this.dataBase = options.dataBase ?? DATA_BASE;
     this.entry = options.entry ?? this.textBase;
-    this.endian = options.endian ?? 'little';
+    this.endian = options.endian ?? 'big';
     this.dialect = options.dialect ?? 'spim';
     this.pc = this.entry;
     this.words = prog.words;

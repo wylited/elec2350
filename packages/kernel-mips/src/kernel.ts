@@ -13,5 +13,5 @@ export function createMipsKernel(options: AssembleOptions = {}): Kernel {
   };
 }
 
-/** The default MIPS32 teaching kernel: SPIM layout, little-endian. */
+/** The default MIPS32 teaching kernel: SPIM layout, big-endian. */
 export const mipsKernel: Kernel = createMipsKernel();

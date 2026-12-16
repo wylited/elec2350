@@ -9,6 +9,8 @@ A single-cycle MIPS processor completes every instruction in one clock cycle, wh
 - Four inter-stage pipeline registers (=IF/ID=, =ID/EX=, =EX/MEM=, =MEM/WB=) latch instruction fields, operands, and control bits on each rising clock edge so five instructions can overlap cleanly in the datapath.
 - Because =WB= writes three cycles after =ID=, the 5-bit destination register (=rd= or =rt=) must travel alongside the data through =ID/EX -> EX/MEM -> MEM/WB= back to the Register File — otherwise =WB= overwrites the wrong instruction's register; remaining cross-instruction dependencies are resolved in [[pipeline-hazards-and-forwarding]].
 
+[[./images/pipeline-datapath.jpg][5-Stage Pipelined MIPS Datapath with Pipeline Registers, Forwarding Unit, and Load-Use Hazard Detection Unit]]
+
 #+CAPTION: 5-stage MIPS pipeline Gantt chart (DrMIPS Lab 4 stage colors) reaching 1 instruction/cycle steady-state throughput at CC5.
 #+BEGIN_SRC typst :results svg
 #set page(width: auto, height: auto, margin: 12pt)
@@ -514,7 +516,7 @@ The first two =lw= instructions write =$t2= and =$t1=, but Lab 4's datapath has 
 - *Expecting 5x speedup from multi-cycle*: cutting the clock by =5x= while =CPI= rises from =1= to =4.12= yields only $5 / 4.12 = 1.214 "x"$ speedup, not =5x=.
 - *Confusing throughput with latency*: pipelining lifts steady-state throughput up to =k= times, but single-instruction latency stays unchanged (ideal) or gets *worse* once =t_reg= or unbalanced stages appear.
 - *Ignoring diminishing returns in deep pipelines*: adding stages reduces combinational delay per stage, but fixed =t_reg= eats a growing fraction of every cycle and inflates latency by $k times t_"reg"$.
-- *Forgetting the $k - 1$ fill/drain cycles*: =n= instructions in a ~k=-stage pipeline take =n + k - 1~ cycles, not =n= cycles.
+- *Forgetting the $k - 1$ fill/drain cycles*: =n= instructions in a =k=-stage pipeline take =n + k - 1= cycles, not =n= cycles.
 - *Reading =WriteReg= from =IF/ID=*: by Cycle 5, =IF/ID= holds an instruction three cycles younger; =WriteReg= must travel through =ID/EX=, =EX/MEM=, and =MEM/WB=.
 - *Forgetting =RD2= in =EX/MEM= or =rs= in =ID/EX=*: =sw= needs =RD2= (32 bits) in =MEM= to supply store data, and forwarding needs =rs= (5 bits) in =ID/EX= to detect RAW hazards.
 - *Ignoring =MemtoReg= mux polarity*: check the =0= / =1= labels on the exam's WB mux diagram instead of memorizing one polarity blindly.

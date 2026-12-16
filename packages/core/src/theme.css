@@ -1169,8 +1169,11 @@ code.lw-inline {
   overflow-x: auto;
   min-height: 0;
 }
-.lw-results:empty { display: none; }
+.lw-results:empty,
+.lw-results:has(> .lw-error[hidden]:only-child) { display: none; }
 .lw-results pre { margin: 0; white-space: pre-wrap; }
+.lw-results > .lw-error { margin-top: 0.35rem; }
+.lw-results:has(> .lw-error:not([hidden])) { border-left-color: var(--lw-error); }
 
 /* ---- under-the-hood inspector panel */
 

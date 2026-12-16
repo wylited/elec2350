@@ -6,8 +6,10 @@ A MIPS processor has one register file shared by every function in your program.
 * What actually matters
 
 - *The stack grows downward on word boundaries:* MIPS procedures decrement =$sp= to reserve frame space for saved registers and local arrays, keeping every word-aligned slot on a 4-byte boundary (see [[memory-alignment-and-endianness]]).
-- *Caller-saved vs. callee-saved is a strict contract:* =jal= overwrites =$ra= and jumps to the callee ([[machine-code-and-addressing]]), so callers preserve live =$t0=-=$t9= and =$a0=-=$a3= across calls while callees push and pop =$s0=-=$s7= and =$ra= in their prologue and epilogue.
+- *Caller-saved vs. callee-saved is a strict contract:* =jal= overwrites =$ra= and jumps to the callee ([[machine-code-and-addressing]]), so callers preserve live =$t0=–=$t9= and =$a0=–=$a3= across calls while callees push and pop =$s0=–=$s7= and =$ra= in their prologue and epilogue.
 - *Recursion is just stacked activation frames:* Nested calls like =fact(n)= work because each invocation allocates its own frame with its own =$a0= and =$ra=, turning control-flow branches ([[control-flow-and-c-translation]]) into a LIFO unwind chain.
+
+[[./images/mips-memory-stack.jpg][MIPS32 memory layout and downward-growing stack frame showing =$sp=, =$ra=, and saved register slots]]
 
 * The six-step procedure call protocol
 
@@ -72,16 +74,15 @@ Every non-trivial MIPS procedure splits into three phases:
 
 Most textbook MIPS functions allocate a single fixed-size frame in the prologue and release it in the epilogue. Because =$sp= never moves during the body of a fixed-size frame, constant offsets from =$sp= reach every saved register and local variable without touching =$fp=.
 
-When a procedure changes =$sp= dynamically mid-body (for example, pushing extra arguments for a nested call or allocating a variable-sized local buffer), ~$sp=-relative offsets shift after every adjustment. Setting the *frame pointer* =$fp~ once in the prologue anchors a fixed reference address inside the activation record:
+When a procedure changes =$sp= dynamically mid-body (for example, pushing extra arguments for a nested call or allocating a variable-sized local buffer), ~$sp~-relative offsets shift after every adjustment. Setting the *frame pointer* =$fp= once in the prologue anchors a fixed reference address inside the activation record:
 
 - Save the caller's =$fp= on the stack alongside =$ra=.
 - Set =$fp= to the top word of the new frame (or to the caller's entry =$sp=).
 - Access caller-pushed arguments (5th and beyond) at fixed positive offsets above =$fp=, and access saved registers and local arrays at fixed negative offsets below =$fp=, regardless of how =$sp= moves later.
 - In the epilogue, restore =$sp= and the caller's old =$fp= before =jr $ra=.
 
-#+NAME: activation-record-diagram
 #+NAME: fig-mips-stack-frame
-#+CAPTION: Downward-growing MIPS stack frame with explicit byte offsets from $sp.
+#+CAPTION: Downward-growing MIPS stack frame with explicit byte offsets from =$sp=.
 #+BEGIN_SRC typst :results svg
 #set page(width: auto, height: auto, margin: 12pt)
 #set text(size: 8.5pt)
@@ -487,7 +488,6 @@ Each call allocates 8 bytes: =4($sp)= stores =$ra= and =0($sp)= stores =$a0=. As
 
 At peak depth (inside =fact(0)=), four 8-byte frames occupy 32 contiguous bytes of the stack:
 
-#+NAME: fact-stack-diagram
 #+NAME: fig-factorial-stack-trace
 #+CAPTION: Stack growth for fact(3) -> fact(2) -> fact(1) from 0x7fffeffc and LIFO unwind returning 1 -> 2 -> 6.
 #+BEGIN_SRC typst :results svg
@@ -855,7 +855,7 @@ tail_step:
 
 - *Q1 (Minimum frame size):* A non-leaf procedure modifies =$s0=, =$s1=, =$t0=, =$t1=, and calls one helper. What is the minimum stack frame size in bytes?
 - *Q2 (Peak stack depth):* Starting at ~$sp = 0x7fffeffc~, what is the lowest =$sp= reached during =fib(5)= with a 12-byte frame?
-- *Q3 (Six arguments):* A caller pushes =a4= at =0($sp)= and =a5= at =4($sp)= before =jal foo=. Inside =foo=, the prologue runs =addi $sp, $sp, -16=. At what ~$sp=-relative offsets does =foo~ read =a4= and =a5=?
+- *Q3 (Six arguments):* A caller pushes =a4= at =0($sp)= and =a5= at =4($sp)= before =jal foo=. Inside =foo=, the prologue runs =addi $sp, $sp, -16=. At what ~$sp~-relative offsets does =foo= read =a4= and =a5=?
 - *Q4 (Return-address bug):* What happens if a non-leaf function forgets =lw $ra, 8($sp)= before =jr $ra=?
 - *Q5 (Tail recursion):* Why does =fact_tail= use =j fact_tail= instead of =jal fact_tail=?
 

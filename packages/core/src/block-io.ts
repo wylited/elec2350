@@ -135,11 +135,13 @@ export function extractConsoleText(panels: readonly Panel[]): string {
 }
 
 /** Render console text and trusted inline kernel markup into a results slot.
- *  Panels marked `inline: false` are inspector-only and stay out of it. */
+ *  Panels marked `inline: false` are inspector-only and stay out of it.
+ *  `errorEl` (when supplied) is appended after output and never discarded. */
 export function renderBlockResults(
   el: HTMLElement,
   panels: readonly Panel[],
   doc: Document,
+  errorEl?: HTMLElement | null,
 ): void {
   const nodes: Node[] = [];
   const con = panels.find(
@@ -156,5 +158,6 @@ export function renderBlockResults(
     box.innerHTML = p.html;
     nodes.push(box);
   }
+  if (errorEl !== undefined && errorEl !== null) nodes.push(errorEl);
   el.replaceChildren(...nodes);
 }

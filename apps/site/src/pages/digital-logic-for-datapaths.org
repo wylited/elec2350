@@ -988,6 +988,55 @@ int main(void) {
 - =NOR= ($overline(A + B) = overline(A) dot overline(B)$) is identical to an *inverted-input =AND=*.
 #+END_HINT
 
+#+NAME: ex-alu-slice
+#+EXERCISE: Verify AND, OR, XOR, NOR, and SLT on 12 and 5
+#+CHECK: 4 13 9 -14 0
+#+BEGIN_SRC mips
+.text
+main:
+    li   $t0, 12
+    li   $t1, 5
+    and  $t2, $t0, $t1
+    or   $t3, $t0, $t1
+    xor  $t4, $t0, $t1
+    nor  $t5, $t0, $t1
+    slt  $t6, $t0, $t1
+    move $a0, $t2
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    move $a0, $t3
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    move $a0, $t4
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    move $a0, $t5
+    li   $v0, 1
+    syscall
+    li   $a0, 32
+    li   $v0, 11
+    syscall
+    move $a0, $t6
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+    li   $v0, 10
+    syscall
+#+END_SRC
+#+RESULTS:
+: 4 13 9 -14 0
+
 * Common traps
 
 - *Skipping Gray code on K-maps:* ordering =00, 01, 10, 11= breaks

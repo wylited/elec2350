@@ -25,17 +25,20 @@ describe('renderDocument: results slots', () => {
     expect(first.node.name).toBe('first');
     expect(second.node.name).toBe('second');
 
-    // The named results slot is wired to `first` only.
+    // The named results slot is wired to `first` only; `second` still gets
+    // its own empty output slot right after the block.
     expect(first.resultsEl).not.toBeNull();
     expect(first.resultsEl!.dataset.test).toBe('results');
     expect(first.resultsEl!.querySelector('pre')!.textContent).toBe('canned output');
-    expect(second.resultsEl).toBeNull();
+    expect(second.resultsEl).not.toBeNull();
+    expect(second.resultsEl!.querySelector('pre')).toBeNull();
 
-    // Exactly one results slot exists in the whole document.
-    expect(root.querySelectorAll('[data-test="results"]')).toHaveLength(1);
+    // Every executable block has one output slot, and the #+RESULTS:
+    // directive seeds the named block's slot instead of adding another.
+    expect(root.querySelectorAll('[data-test="results"]')).toHaveLength(2);
   });
 
-  it("leaves a block's results slot null when a second block's results cannot leak into it", () => {
+  it("keeps canned results off an unrelated block's slot", () => {
     const org = [
       '#+NAME: lonely',
       '#+BEGIN_SRC asm',
@@ -50,7 +53,7 @@ describe('renderDocument: results slots', () => {
     ].join('\n');
     const { blocks } = renderDocument(parseOrg(org), () => true);
     expect(blocks[0]!.node.name).toBe('lonely');
-    expect(blocks[0]!.resultsEl).toBeNull();
+    expect(blocks[0]!.resultsEl!.querySelector('pre')).toBeNull();
     expect(blocks[1]!.resultsEl!.querySelector('pre')!.textContent).toBe('99');
   });
 });
@@ -278,9 +281,9 @@ describe('renderDocument: folds', () => {
     expect(blocks.map((b) => b.node.code)).toEqual(['mov rax, 1', 'add rax, 2', 'ret']);
     const body = root.querySelector('.lw-fold-body')!;
     expect(body.contains(blocks[1]!.mount)).toBe(true);
-    expect(blocks[0]!.resultsEl).toBeNull();
+    expect(blocks[0]!.resultsEl!.querySelector('pre')).toBeNull();
     expect(blocks[1]!.resultsEl!.querySelector('pre')!.textContent).toBe('3');
-    expect(blocks[2]!.resultsEl).toBeNull();
+    expect(blocks[2]!.resultsEl!.querySelector('pre')).toBeNull();
   });
 
   it('renders captions and math inside a fold with the document typst options', () => {
@@ -317,6 +320,41 @@ describe('renderDocument: folds', () => {
     expect(root.textContent).toBe(
       'Return a == b when nums = [1, 2] and f(x=[]) or y += 1.',
     );
+  });
+
+  it('closes code spans after operators, percents, colons, and hyphens', () => {
+    const src = [
+      'Compare =a <= b=, ~>=~, =a >= b=, and =c < d=; rates =50%= and =fact:=.',
+      'Shift =n=-bit by =WB=-to-=ID= and load =slt=/=slti=.',
+      'Signed range =-32 .. +31= and bools =&&= / =||= with =x && y=.',
+      'Tilde inside code =lw ~rt, offset(~rs)= and =~X=.',
+      'Math $a *b* c$ and $x = y$ stay whole.',
+    ].join('\n');
+    const { root } = renderDocument(parseOrg(src), () => false);
+    expect([...root.querySelectorAll('code.lw-inline')].map((c) => c.textContent))
+      .toEqual([
+        'a <= b', '>=', 'a >= b', 'c < d', '50%', 'fact:', 'n', 'WB', 'ID',
+        'slt', 'slti', '-32 .. +31', '&&', '||', 'x && y',
+        'lw ~rt, offset(~rs)', '~X',
+      ]);
+  });
+
+  it('closes code spans ending in operator markers and math before hyphens', () => {
+    const src = 'Mark stalls as =ID*= / =IF*=). An $n$-bit word and =y += 1=.';
+    const typst = {
+      math: 'mathml' as const,
+      artifacts: {
+        math: { [mathKey('n', false)]: { mathml: '<math><mi>n</mi></math>', svg: '<svg></svg>' } },
+        diagrams: {},
+        mathCss: '',
+      },
+    };
+    const { root } = renderDocument(parseOrg(src), () => false, { typst });
+    expect([...root.querySelectorAll('code.lw-inline')].map((c) => c.textContent))
+      .toEqual(['ID*', 'IF*', 'y += 1']);
+    // `$n$-bit` is math followed by a hyphenated suffix, not literal dollars.
+    expect(root.querySelector('.lw-math')).not.toBeNull();
+    expect(root.textContent).toContain('bit word');
   });
 
   it('keeps Typst code runs inside the MathML tree', () => {

@@ -21,7 +21,7 @@ Removing hidden flags simplifies the datapath and pipeline. Instructions
 never create implicit data dependencies through a global flags register,
 so hardware avoids extra forwarding paths and hazard checks. Equality is
 fast in hardware (an XOR tree plus a zero detector), whereas magnitude
-comparisons (=<=, =>=) require a full subtraction and carry chain. MIPS
+comparisons (~<=~, ~>=~) require a full subtraction and carry chain. MIPS
 keeps the branch stage fast by handling equality inside =beq= and =bne=,
 and delegating less-than comparisons to =slt=, which writes =1= or =0=
 into an explicit general register.
@@ -91,7 +91,7 @@ branch costs.
 #+END_SRC
 
 Because =beq= and =bne= test only equality, MIPS builds all four
-ordering comparisons (=<=, ~>=~, =>=, ~<=~) by pairing a set-on-less-than
+ordering comparisons (~<~, ~<=~, ~>~, ~>=~) by pairing a set-on-less-than
 instruction with a branch against =$zero=. The four real course
 instructions are:
 
@@ -136,7 +136,7 @@ scratch register, and you branch to =L= when the C condition holds:
 
 Two symmetries let you derive any row without memorizing six patterns:
 
-- Swap the operands of =slt= to flip ~<= into =>= (=a > b~ is $b < a$).
+- Swap the operands of =slt= to flip ~<=~ into ~>=~ (~a > b~ is $b < a$).
 - Flip =bne $t0, $zero= to =beq $t0, $zero= to negate the test
   ($a >= b$ is ~!(a < b)~, and $a <= b$ is ~!(b < a)~).
 

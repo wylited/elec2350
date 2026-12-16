@@ -347,6 +347,8 @@ Main Control decodes only the 6-bit opcode (=Instr[31:26]=) into the control lin
 }
 #+END_SRC
 
+[[./images/single-cycle-datapath.jpg][Complete Single-Cycle MIPS Datapath with Main Control, ALU Control, and Branch/Jump MUXes]]
+
 * Instruction-by-instruction datapath trace
 
 Trace exact register and memory values from Lecture 6 and Lab 3 through all five instruction classes.
@@ -473,6 +475,9 @@ Memorize both tables verbatim. Main Control depends only on =Instr[31:26]=.
 | =nor=       | =10=       | =100111=           | Bitwise NOR        | =1100=             |
 | =slt=       | =10=       | =101010=           | Set on less than   | =0111=             |
 
+- *Tutorial 8 Slide 11 erratum*: T8 p.11 accidentally prints ~ALUSrc = 1~ for =beq=; the true value is strictly ~ALUSrc = 0~ (so the ALU subtracts =RD1 - RD2= while the separate Branch Adder computes the target).
+- *Why ALU Control only needs =F[3:0]=*: every supported R-type instruction (=add=, =sub=, =and=, =or=, =nor=, =slt=) shares ~F5 = 1, F4 = 0~, so only the lower 4 bits of =funct= are needed to distinguish them.
+
 * Extending the single-cycle datapath
 
 A classic ELEC2350 final exam problem asks you to add a new MIPS instruction to the 9-instruction datapath with minimal hardware changes. Analyze both the new datapath wiring and the control table row for each of the four canonical extensions.
@@ -481,7 +486,7 @@ A classic ELEC2350 final exam problem asks you to add a new MIPS instruction to 
 |-----------+------------------------+-----------------------------------------------------------------------------+--------------------------------------------------------------|
 | =addi=    | =001000=               | None (zero new datapath hardware)                                           | ~RegDst=0~, ~ALUSrc=1~, ~MemtoReg=0~, ~RegWrite=1~, ~ALUOp=00~ |
 | =bne=     | =000101=               | Add =Bne= signal, inverter on =Zero=, AND + OR gate for =PCSrc=             | ~ALUSrc=0~, ~Branch=0~, ~Bne=1~, ~ALUOp=01~, ~RegWrite=0~    |
-| =jal=     | =000011=               | Widen =RegDst= mux (input =10= = =31=) and =MemtoReg= mux (input =10= = =PC+4=) | ~RegDst=10~, ~MemtoReg=10~, ~RegWrite=1~, ~Jump=1~           |
+| =jal=     | =000011=               | Widen =RegDst= mux (input =10= for =31=) and =MemtoReg= mux (input =10= for =PC+4=) | ~RegDst=10~, ~MemtoReg=10~, ~RegWrite=1~, ~Jump=1~           |
 | =jr=      | =000000= / =001000=    | Add 2:1 =JumpReg= mux before =PC= routing =RD1= (=$ra=) into =PC=           | ~JumpReg=1~, ~RegWrite=0~, ~MemRead=0~, ~MemWrite=0~         |
 
 - *Adding =addi=*: every wire already exists. Sign-Extend feeds ~ALUSrc = 1~, ~ALUOp = 00~ performs addition, ~MemtoReg = 0~ routes the ALU result to Write Data, and ~RegDst = 0~ selects =rt=. Only Main Control gains one row.
@@ -517,7 +522,7 @@ In a single-cycle processor with clock period $T = 250 "ps"$ starting at ~PC = 0
 | =1780 ps=     | $ceil(1780 / 250) = 8$ | Instruction 8      | =[1750, 2000) ps=  | =0x04003024=       |
 | =3270 ps=     | $ceil(3270 / 250) = 14$ | Instruction 14   | =[3250, 3500) ps=  | =0x0400303C=       |
 
-When HW2 Q3 traces a shift instruction such as =sll ~rd, ~rt, shamt= on the single-cycle datapath, note its R-type encoding: ~opcode = 000000~, ~rs = 00000~ (unused), ~rt = source register~, ~rd = destination register~, ~shamt = Instr[10:6]~, and ~funct = 000000~. Main Control outputs the standard R-type row (~RegDst = 1~, ~ALUSrc = 0~, ~MemtoReg = 0~, ~RegWrite = 1~, ~ALUOp = 10~), while the ALU takes =RD2= (=rt=) and the 5-bit =shamt= field rather than =RD1=.
+When HW2 Q3 traces a shift instruction such as =sll rd, rt, shamt= on the single-cycle datapath, note its R-type encoding: ~opcode = 000000~, ~rs = 00000~ (unused), ~rt = source register~, ~rd = destination register~, ~shamt = Instr[10:6]~, and ~funct = 000000~. Main Control outputs the standard R-type row (~RegDst = 1~, ~ALUSrc = 0~, ~MemtoReg = 0~, ~RegWrite = 1~, ~ALUOp = 10~), while the ALU takes =RD2= (=rt=) and the 5-bit =shamt= field rather than =RD1=.
 
 * Systematic stuck-at fault analysis (HW2 Q1)
 
@@ -590,7 +595,7 @@ finish:
 
 #+BEGIN_SOLUTION
 - *Q1:* ~RegDst=X~, ~ALUSrc=1~, ~MemtoReg=X~, ~RegWrite=0~, ~MemRead=0~, ~MemWrite=1~, ~Branch=0~, ~Jump=0~, ~ALUOp=00~, ~ALUCtrl=0010~.
-- *Q2:* $1015 / 365 = 2.78$ (=j= wastes 64 percent of the clock period waiting for of =lw= =T_clk=).
+- *Q2:* $1015 / 365 = 2.78$ (=j= wastes 64 percent of the clock period waiting for =lw= to set =T_clk=).
 - *Q3:* $ceil(3270 / 250) = 14$ (Instruction 14), at ~0x04003008 + 13 x 4 = 0x0400303C~.
 - *Q4:* none; =addi= reuses ~RegDst=0~, ~ALUSrc=1~, ~MemtoReg=0~, ~RegWrite=1~, and ~ALUOp=00~ via one new Main Control row.
 - *Q5:* ~opcode = 000000~ normally asserts ~RegWrite = 1~ for R-type ALU ops; without gating ~RegWrite = 0~ on ~funct = 001000~, =jr= would attempt a spurious register write.

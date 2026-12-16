@@ -20,20 +20,34 @@ Supported nodes only:
   lines are appended. No nested lists, no numbered lists (`1.`).
 - Tables: first row is header, optional `|---+---|` separator.
 - `#+NAME: slug` (optional) immediately before `#+BEGIN_SRC <lang>` / `#+END_SRC`.
+  Put at most one `#+NAME:` on a block; a second one overwrites the first.
+- `#+CAPTION: ...` on the next `#+BEGIN_SRC` block or `typst` diagram (inline markup allowed).
+- `#+EXERCISE: ...` + `#+CHECK: ...` immediately before a source block — turns the
+  block into a checked exercise whose normalized console output must equal the
+  check string.
 - `#+RESULTS:` followed by `: `-prefixed lines — canned output matching live execution.
+- `#+BEGIN_HINT` / `#+BEGIN_SOLUTION` folds (end with `#+END_HINT` / `#+END_SOLUTION`).
 - `#+BEGIN_SRC diagram` — ASCII diagrams, at most 76 columns, spaces only, no tabs.
+- `#+BEGIN_SRC typst :results svg` — pre-rendered Typst SVG diagram (run `pnpm typst:check`).
 - `#+BEGIN_SRC text` — static listings, hardware/control traces, and `* Sources`.
 
-Inline markup: `*bold*`, `/italic/`, `=code=`, `~verbatim~`.
+Inline markup: `*bold*`, `/italic/`, `=code=`, `~verbatim~`, `$inline math$`,
+`$$display math$$`, `[[target]]` / `[[target][description]]` links, and image
+paragraphs `[[path/to/image.png][description]]`.
 - Emphasis markers must not touch word characters: `=lw $t0, 0($s0)=`, not `=lw=x`.
 - Wrap symbols containing `*` (like `=n * 4=`, `=2 * 4=`) in `=code=` or spaces
   around `*` (`n * 4`), never touching a word character, so asterisks never
   trigger accidental bolding.
-- No org links (`[[...]]`), images, footnotes, LaTeX (`$...$` or `\(...\)`),
-  blockquotes, `#+BEGIN_EXAMPLE`, or `#` comments in prose (a line starting
-  with `#` outside a code block is dropped unless it is a directive).
-- For math in prose, write clean ASCII/Unicode (`2^31 - 1`, `PC + 4 + (offset << 2)`,
-  `CPU Time = IC * CPI * T_clk`, `<=`, `>=`, `!=`, `->`, `×`).
+- Math is Typst syntax and is protected from emphasis/code parsing; code and
+  verbatim spans are literal and protect `$` and `~`. Avoid single-operator code
+  spans such as `=<=` (write `~<=~`, or `=a <= b=` for a full comparison); never
+  put `~` register prefixes inside `=...=` spans (write `=lw rt, offset(rs)=`).
+- Internal links resolve against page slugs in `PAGE_ORDER`; external links use
+  `http(s)`/`mailto`. Image paragraphs render as captioned figures and local
+  assets live in `apps/site/public/`.
+- Unsupported/forbidden: footnotes, blockquotes, `#+BEGIN_EXAMPLE`, or `#`
+  comments in prose (a line starting with `#` outside a code block is dropped
+  unless it is a directive). Avoid backticks — the subset uses `=code=`.
 
 ## 2. Executable kernels and code block rules
 
@@ -71,8 +85,10 @@ Console panels):
   - `andi`/`ori`/`xori` require `0..65535` (they reject `-1`; use `0xFFFF` and
     note in prose that SPIM/HW1 writes `-1` which encodes as `0xFFFF`).
   - `add`/`addi`/`sub` trap on signed 32-bit overflow; `addu`/`addiu`/`subu` wrap.
-  - Memory is little-endian (like SPIM on x86); note course big-endian conventions
-    explicitly whenever teaching byte layout.
+  - Memory is big-endian by default (the ELEC2350 convention; SPIM/MARS on
+    x86 hosts are little-endian). Pass `{ endian: 'little' }` only when an
+    example explicitly demonstrates little-endian byte order, and state the
+    byte order whenever teaching byte layout.
   - No branch delay slots (MARS/SPIM teaching mode).
   - Trailing `# comment` on lines shows up in the listing panel — comment
     non-obvious lines cleanly.
@@ -107,22 +123,31 @@ Runs on `@didact/kernel-c` (clang/LLVM 22 compiled to WebAssembly):
 
 ## 3. Pedagogy, scope, and prose style
 
-- Target **300–480 lines** per page — thorough enough to stand alone for final
-  exam mastery, tight enough to read in one sitting.
+- Pages may run roughly 300–1000 lines depending on topic — thorough enough to
+  stand alone for final exam mastery without padding.
 - Ground every fact, instruction subset, control signal, timing formula, and
   exam convention in the ELEC2350 F26 course archive (`resources/notes/`).
 - Intuition before formalism: explain *why* the hardware or ISA works this way
   before showing the table or formula. Define every term on first use.
 - Direct the reader to the live panels ("Run this block and check the =Registers=
   and =Program= panels: ..."). Name breakpoints when stepping illuminates state.
-- Include at least one clean ASCII `diagram` (<= 76 cols) and at least one
-  structured reference/mapping table per page.
+- Include at least one diagram (ASCII `diagram` <= 76 cols or pre-rendered
+  `typst` SVG) and at least one structured reference/mapping table per page.
 - Tone: terse, second-person, concrete, peer-level. No filler, no hype
   ("powerful", "seamless", "master", "delve"), no "simply/just/obviously",
   no emoji, no exclamation marks.
-- End every page with:
-  - `* Drill` — 3–5 timed, exam-style exercises (statement + constraints +
-    target time, grounded in ELEC2350 exam shapes).
-  - `* Common traps` — the 3–5 exact mistakes that lose marks on ELEC2350 exams.
+- Every lesson page carries at least one checked exercise (`#+EXERCISE:` +
+  `#+CHECK:` on a source block, normally a runnable `mips` program) so page
+  completion has a verifiable checkmark. Every end-of-chapter/drill question
+  must have a matching answer in the `#+BEGIN_SOLUTION` fold immediately after
+  the question set, and every question inside `finals-*` question banks keeps
+  its own solution fold directly underneath.
+- End every lesson page with:
+  - `* Drill` — timed exam-style exercises (statement + constraints + target
+    time) followed by a `#+BEGIN_SOLUTION` fold with matching answers.
+  - `* Common traps` — the exact mistakes that lose marks on ELEC2350 exams.
   - `* Sources` — `#+BEGIN_SRC text` listing the ELEC2350 lecture/tutorial/lab/HW
     references and textbook sections (Patterson & Hennessy COD MIPS ed.).
+  - The `finals-*` question banks instead organize numbered questions with a
+    solution fold directly under each question (and checked assembly exercises),
+    then end with `* Sources`.

@@ -18,6 +18,10 @@ and a complete memorize-vs-derive table.
 - *32-bit address breakdown:* Every byte address splits into =Tag | Index | Byte Offset= with $"Offset" = log_2("block bytes")$ and $"Index" = log_2("sets")$ (extending the byte-addressable memory model from [[memory-alignment-and-endianness]]); a cache hit requires both =Valid = 1= and an exact tag match.
 - *The 3Cs and AMAT:* Compulsory, capacity, and conflict misses each respond to a distinct structural lever (block size, total capacity, or associativity), and every miss feeds directly into $"AMAT" = "Hit Time" + "Miss Rate" times "Miss Penalty"$ and the memory-stall CPI model from [[performance-and-amdahl]].
 - *End-to-end finals synthesis:* Exam problems combine datapath latency from [[single-cycle-datapath-and-control]], load-use hazard counting from [[pipeline-hazards-and-forwarding]], and cache hit/miss traces into one unified execution-time calculation.
+- *ELEC2350 F26 L8 / T10 exam scope:* Required examinable slides are L8 Slides 1–26 (memory hierarchy, temporal/spatial locality, hit/miss/penalty, direct-mapped =Tag | Index | Offset=, valid bit, fully associative, N-way set-associative, and the 3Cs + ping-pong thrashing). Slide 28 explicitly marks Slides 29–32 (replacement policy, write policies, nonblocking caches, block-size tradeoff, and AMAT) as reference-only—and *virtual memory / TLBs are not in ELEC2350*.
+- *HW2 Q6 non-standard word trap:* HW2 Q6 uses a *16-bit word* (2 bytes), *2-word block* (4 bytes -> 2-bit offset), and *16 blocks* (4-bit index), leaving a *26-bit tag*—always compute offset from /block bytes/, never blindly assuming 4-byte words.
+
+[[./images/cache-architecture.jpg][Memory Hierarchy Pyramid and Direct-Mapped vs. Set-Associative Cache Lookup]]
 
 #+CAPTION: Direct-mapped cache lookup from a 32-bit address through the cache table, Tag Comparator, and AND gate to Hit/Miss.
 #+BEGIN_SRC typst :results svg
@@ -670,7 +674,7 @@ $5 + (4 - 1) + 1 = 9 "cycles"$.
 - Control hazards: under predict-not-taken, moving branch comparison from MEM to ID cuts misprediction flush cost from 3 bubbles to 1 bubble.
 
 #+NAME: pipeline-hazard-diagram
-#+CAPTION: Finals-gym 9-cycle pipeline timing check for a load-use hazard (`lw $t0, 0($s0)` followed by `add $t1, $t0, $t2`).
+#+CAPTION: Finals-gym 9-cycle pipeline timing check for a load-use hazard (=lw $t0, 0($s0)= followed by =add $t1, $t0, $t2=).
 #+BEGIN_SRC typst :results svg
 #set page(width: auto, height: auto, margin: 12pt)
 #set text(size: 8.5pt)
@@ -751,7 +755,7 @@ Review: [[file:performance-and-amdahl.org][CPU Performance, CPI, and Amdahl's La
 - Amdahl ceiling: loads take 40% of runtime; infinite load speedup caps overall speedup at $1 / (1 - 0.40) = 1.67 "x"$.
 - Cache + AMAT: 32 KiB direct-mapped, 64B blocks -> 512 sets, ~off=6, idx=9, tag=17~; ~Hit=1, MR=2%, Pen=80~ -> $"AMAT" = 2.6 "cyc"$.
 
-** Rapid-fire 8-question mock mini-final
+* Drill
 
 Work all eight items in 12 minutes without
 notes, then open the solution fold to check your answers:
@@ -776,7 +780,7 @@ notes, then open the solution fold to check your answers:
 - *Q8:* $1.5 + 0.6 + 0.9 = 3.0$ (2.0x slower).
 #+END_SOLUTION
 
-** Pacing a 120-minute final
+* Pacing a 120-minute final
 
 - First 70 min: complete one clean pass across all five shapes (10 + 10 + 15 + 20 + 15 min).
 - Next 30 min: verify high-error math (IEEE 754 bit groups, ~PC+4~ branch deltas, balanced =$sp=, split I/D CPI).

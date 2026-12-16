@@ -133,7 +133,10 @@ Every page in this site aligns to specific ELEC2350 lectures (L0-L8 and LX), tut
 | 4 | [[file:single-cycle-datapath-and-control.org][The Single-Cycle Processor: Datapath, Control, and Faults]] | L6 | T7-T8 | Lab 3 | HW2 Q1, Q3 |
 | 4 | [[file:multicycle-and-pipelining.org][Multi-Cycle Execution and the 5-Stage Pipeline]] | L7 | T9 | -- | HW2 Q4 |
 | 4 | [[file:pipeline-hazards-and-forwarding.org][Pipeline Hazards, Forwarding, Stalls, and DrMIPS Labs]] | L7 | T9 | Lab 4 | HW2 Q2, Q5 |
-| 5 | [[file:memory-hierarchy-and-finals-gym.org][Memory Hierarchy (Caches) and the Finals Exam Gym]] | L8, P&H 5.1-5.3 | -- | -- | Finals Prep |
+| 5 | [[file:memory-hierarchy-and-finals-gym.org][Memory Hierarchy (Caches) and the Finals Exam Gym]] | L8, T10, P&H 5.1-5.3 | T10 | -- | HW2 Q6, Finals Prep |
+| 6 | [[file:finals-mcq-bank.org][Finals Practice: 45 Multiple-Choice Questions]] | L2-L8, LX | T1-T10 | Labs 1-4 | Interactive MCQ Bank |
+| 6 | [[file:finals-tf-bank.org][Finals Practice: 100 True/False Verification Bank]] | L2-L8, LX | T1-T10 | Labs 1-4 | Interactive T/F Bank |
+| 6 | [[file:finals-long-questions.org][Finals Practice: 5 Long-Form Exam Questions]] | L3-L8 | T6-T10 | Labs 3-4 | Timed Long Solutions |
 
 ** Seven-day pre-final study schedule (Dec 11 to Dec 17, 2026)
 
@@ -535,7 +538,7 @@ store_it:
 
 Inspect what changed after *Run*:
 
-- *Data Hexdump panel:* at =0x10010008= (word offset =8= from =val_a=), the initial =00 00 00 00= has been overwritten with =2d 00 00 00= (little-endian ~0x0000002d = 0d45~).
+- *Data Hexdump panel:* at =0x10010008= (word offset =8= from =val_a=), the initial =00 00 00 00= has been overwritten with =00 00 00 2d= (big-endian kernel default; =0x0000002d= = 45).
 - *Registers panel:* ~$s0 = 0x10010000~, ~$t0 = 0x00000012~, ~$t1 = 0x0000001b~, ~$t2 = 0x0000002d~, and ~$t3 = 0x0000002d~.
 - *DrMIPS comparison:* in DrMIPS, where =.data= starts at =0x00000000=, the same three memory accesses would be written =lw $t0, 0($0)=, =lw $t1, 4($0)=, and =sw $t2, 8($0)= without needing =la $s0, val_a=.
 
@@ -631,13 +634,40 @@ Work through these six checks before moving to [[file:number-systems-and-twos-co
 - In DrMIPS Lab 4, an instruction is highlighted in *yellow* in the Assembled tab. Which pipeline stage is it occupying?
 
 #+BEGIN_SOLUTION
-- *Q1:* Console prints $"ELEC"2350 sum = 2450$, and ~$t2 = 0x00000992~.
+- *Q1:* Console prints =ELEC2350 sum = 2450=, and ~$t2 = 0x00000992~.
 - *Q2:* 15 printable characters plus 1 NUL byte (=0x00=) = 16 bytes (=0x10010000= through =0x1001000F=).
 - *Q3:* =beq $t0, $t1, equal= is taken, =sll $t2, $t0, 1= computes =36= (=0x00000024=), and Console prints ~stored sum = 36~.
 - *Q4:* SSD belongs to *Memory* (secondary storage), not I/O; the power supply is outside the five architectural components.
 - *Q5:* The ISA is the programmer-visible contract (registers, instructions, memory model), while microarchitecture is the internal hardware implementation (single-cycle, pipeline, caches) that executes that ISA.
 - *Q6:* EX (Execute).
 #+END_SOLUTION
+
+#+NAME: ex-0-1-hello
+#+EXERCISE: Exercise 0.1 — Compute 100 + 2350
+#+CHECK: ELEC2350 sum = 2450
+#+BEGIN_SRC mips
+.data
+msg: .asciiz "ELEC2350 sum = "
+
+.text
+main:
+    li   $t0, 100
+    li   $t1, 2350
+    add  $t2, $t0, $t1       # 2450 = 0x992
+    la   $a0, msg
+    li   $v0, 4
+    syscall
+    move $a0, $t2
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+    li   $v0, 10
+    syscall
+#+END_SRC
+#+RESULTS:
+: ELEC2350 sum = 2450
 
 * Common traps
 

@@ -1,0 +1,850 @@
+#+TITLE: Finals Practice: 100 True/False Verification Bank
+#+SUBTITLE: Rapid-fire conceptual and exam-trap verification across every ELEC2350 topic
+
+Test your precision on 100 rapid-fire True/False statements targeting the exact conceptual traps tested on ELEC2350 finals. Commit to True or False—and articulate /why/—before opening each solution fold.
+
+* What actually matters
+
+- Most lost marks on ELEC2350 True/False sections come from subtle inversions: setup vs. hold time, =PC= vs. =PC + 4=, =addi= sign-extension vs. =andi= zero-extension, =EX/MEM= vs. =MEM/WB= forwarding priority, and 1-bit vs. 2-bit branch predictors.
+- Pair this bank with [[finals-mcq-bank]] and [[finals-long-questions]] for complete active-recall coverage.
+
+* Digital Logic & Timing (TF 1–12)
+
+** TF 1
+
+A setup time violation in a synchronous digital circuit can be fixed by lowering the clock frequency (increasing $T_"clk"$).
+
+#+BEGIN_SOLUTION
+*True* — Increasing $T_"clk"$ gives combinational logic more time to settle before the next active clock edge, directly relaxing the setup constraint $t_"pcq" + t_"pd" + t_"setup" <= T_"clk"$.
+#+END_SOLUTION
+
+** TF 2
+
+A hold time violation can be fixed by lowering the clock frequency.
+
+#+BEGIN_SOLUTION
+*False* — Hold time ($t_"cd,reg" + t_"cd,comb" >= t_"hold" + t_"skew"$) is independent of clock period $T_"clk"$, so slowing the clock cannot fix a hold violation.
+#+END_SOLUTION
+
+** TF 3
+
+In a Moore finite state machine, the outputs depend only on the current state and not directly on the current inputs.
+
+#+BEGIN_SOLUTION
+*True* — By definition, a Moore machine's outputs depend solely on its current state register, whereas a Mealy machine's outputs depend on both current state and inputs.
+#+END_SOLUTION
+
+** TF 4
+
+A Mealy machine typically requires at least as many states as an equivalent Moore machine, and its outputs cannot glitch when inputs change asynchronously.
+
+#+BEGIN_SOLUTION
+*False* — A Mealy machine often requires fewer states than an equivalent Moore machine, and its combinational output path can glitch immediately when inputs change.
+#+END_SOLUTION
+
+** TF 5
+
+Positive clock skew (when the capture flip-flop receives the clock edge later than the launch flip-flop) helps setup time but hurts hold time.
+
+#+BEGIN_SOLUTION
+*True* — Delaying the capture clock edge gives the data path extra time to arrive before setup, while simultaneously shrinking the hold margin at the capture register.
+#+END_SOLUTION
+
+** TF 6
+
+Adding a pipeline register between two combinational stages always reduces the total latency of a single input passing through the circuit.
+
+#+BEGIN_SOLUTION
+*False* — Pipelining increases throughput (clock frequency) by shortening the critical path, but adds register $t_"pcq" + t_"setup"$ overhead that slightly increases single-item latency.
+#+END_SOLUTION
+
+** TF 7
+
+Contamination delay ($t_"cd"$) is the maximum time from an input change until the output reaches its final stable value.
+
+#+BEGIN_SOLUTION
+*False* — Contamination delay ($t_"cd"$) is the minimum time until an output begins to change, whereas propagation delay ($t_"pd"$) is the maximum time until it settles.
+#+END_SOLUTION
+
+** TF 8
+
+A D-latch is level-sensitive (transparent whenever the clock or enable is active), whereas a D flip-flop is edge-triggered.
+
+#+BEGIN_SOLUTION
+*True* — A D-latch passes $D$ to $Q$ throughout the active clock level, while an edge-triggered D flip-flop samples $D$ only at the active clock edge.
+#+END_SOLUTION
+
+** TF 9
+
+In two-level combinational logic, every minimal Sum-of-Products (SOP) expression is guaranteed to be free of static-1 hazards.
+
+#+BEGIN_SOLUTION
+*False* — A minimal SOP expression can still have static-1 hazards between adjacent 1-cells in a K-map unless redundant consensus prime implicants are added.
+#+END_SOLUTION
+
+** TF 10
+
+A 2-to-1 multiplexer with select bit $S$ and data inputs $A, B$ can implement any 2-variable Boolean function using at most one inverter.
+
+#+BEGIN_SOLUTION
+*True* — By Shannon's expansion, tying $S$ to one variable and feeding $0$, $1$, $X$, or $overline(X)$ to $A$ and $B$ realizes all 16 two-variable Boolean functions.
+#+END_SOLUTION
+
+** TF 11
+
+A synchronous reset in a flip-flop clears $Q$ immediately when the reset signal is asserted, even before the next active clock edge.
+
+#+BEGIN_SOLUTION
+*False* — Only an asynchronous reset takes effect immediately; a synchronous reset is sampled only on the active clock edge.
+#+END_SOLUTION
+
+** TF 12
+
+An =N=-bit ripple-carry adder has worst-case propagation delay proportional to $O(N)$, whereas a hierarchical carry-lookahead adder reduces this to $O(log N)$.
+
+#+BEGIN_SOLUTION
+*True* — Carry propagation in a ripple-carry adder scales linearly with $N$, while hierarchical generate/propagate logic in a carry-lookahead adder achieves logarithmic delay.
+#+END_SOLUTION
+
+* Single-Cycle Datapath & Control (TF 13–32)
+
+** TF 13
+
+In the single-cycle MIPS datapath, the =RegDst= control signal selects between =rt= (bits =[20:16]=) and =rd= (bits =[15:11]=) as the destination register number.
+
+#+BEGIN_SOLUTION
+*True* — ~RegDst = 0~ selects =rt= for =lw= / I-type instructions, while ~RegDst = 1~ selects =rd= for R-type instructions.
+#+END_SOLUTION
+
+** TF 14
+
+In the single-cycle MIPS datapath, if the =MemRead= control signal is stuck at =1=, R-type instructions such as =add= will write garbage data from memory into the destination register.
+
+#+BEGIN_SOLUTION
+*False* — Because ~MemtoReg = 0~ for R-type instructions, the write-back multiplexer selects =ALUResult= and ignores the data memory output.
+#+END_SOLUTION
+
+** TF 15
+
+In the single-cycle MIPS datapath, if the =MemWrite= control signal is stuck at =1=, every instruction will overwrite data memory at the address computed by the ALU.
+
+#+BEGIN_SOLUTION
+*True* — With =MemWrite= permanently asserted, every instruction writes =ReadData2= to the memory address on =ALUResult= at the clock edge.
+#+END_SOLUTION
+
+** TF 16
+
+If the =Branch= control signal is stuck at =1= in the single-cycle datapath, non-branch instructions can accidentally branch whenever the ALU's =Zero= flag is =1=.
+
+#+BEGIN_SOLUTION
+*True* — Since ~PCSrc = Branch & Zero~, =Branch= stuck at =1= reduces =PCSrc= to =Zero=, causing any instruction whose ALU output equals zero to branch.
+#+END_SOLUTION
+
+** TF 17
+
+In the single-cycle MIPS datapath, =beq= computes its branch target address as =PC + (SignExt(imm16) << 2)=.
+
+#+BEGIN_SOLUTION
+*False* — MIPS branch offsets are relative to the next sequential instruction, so the target is =(PC + 4) + (SignExt(imm16) << 2)=.
+#+END_SOLUTION
+
+** TF 18
+
+In the single-cycle MIPS datapath, the =ALUSrc= signal is =1= for =lw=, =sw=, and =beq=, because all three instructions use the 16-bit immediate field.
+
+#+BEGIN_SOLUTION
+*False* — =beq= sets ~ALUSrc = 0~ so the ALU compares =ReadData1= and =ReadData2= via subtraction, while a separate adder computes the branch target.
+#+END_SOLUTION
+
+** TF 19
+
+The single-cycle MIPS clock period is determined by the longest-latency instruction (typically =lw=), even when executing faster instructions like =add= or =j=.
+
+#+BEGIN_SOLUTION
+*True* — Every instruction in a single-cycle design must complete within one fixed clock period set by the critical path (=lw=).
+#+END_SOLUTION
+
+** TF 20
+
+The MIPS =j= (jump) instruction replaces all 32 bits of =PC= with =(SignExt(addr26) << 2)=.
+
+#+BEGIN_SOLUTION
+*False* — =j= forms a 32-bit target by concatenating the upper 4 bits of =PC + 4=, the 26-bit =addr26= field, and two trailing =0= bits.
+#+END_SOLUTION
+
+** TF 21
+
+In the single-cycle MIPS register file, reads are combinational while writes occur synchronously on the active clock edge when ~RegWrite = 1~.
+
+#+BEGIN_SOLUTION
+*True* — Register read ports output data combinationally after =ReadRegister= settles, whereas writing to =WriteRegister= is edge-triggered under =RegWrite=.
+#+END_SOLUTION
+
+** TF 22
+
+If =RegWrite= is stuck at =0= in the single-cycle datapath, =sw= (store word) will fail to update data memory.
+
+#+BEGIN_SOLUTION
+*False* — =sw= does not write to the register file (~RegWrite = 0~ normally); it relies on ~MemWrite = 1~ to update data memory.
+#+END_SOLUTION
+
+** TF 23
+
+The =lui= (load upper immediate) instruction places its 16-bit immediate into the lower 16 bits of the destination register and clears the upper 16 bits.
+
+#+BEGIN_SOLUTION
+*False* — =lui= shifts the 16-bit immediate left by 16 bits into the upper half of the register and fills the lower 16 bits with zeros.
+#+END_SOLUTION
+
+** TF 24
+
+In MIPS, =andi= =$t0=, =$t1=, =-1= sets =$t0= equal to =$t1= because =-1= is sign-extended to =0xFFFFFFFF=.
+
+#+BEGIN_SOLUTION
+*False* — Logical immediates (=andi=, =ori=, =xori=) zero-extend the 16-bit immediate to =0x0000FFFF=, so =andi= with =-1= clears the upper 16 bits of =$t1=.
+#+END_SOLUTION
+
+** TF 25
+
+In the single-cycle datapath, separate Instruction Memory and Data Memory ports are required so that =lw= can fetch an instruction and read data in the same clock cycle.
+
+#+BEGIN_SOLUTION
+*True* — A single-ported unified memory cannot service both an instruction fetch and a data read/write within the same clock cycle.
+#+END_SOLUTION
+
+** TF 26
+
+In the MIPS ALU control unit, ~ALUOp = 10~ instructs the ALU Control block to inspect the 6-bit =funct= field =[5:0]= of an R-type instruction.
+
+#+BEGIN_SOLUTION
+*True* — ~ALUOp = 00~ forces add (=lw= / =sw=), =01= forces subtract (=beq=), and =10= delegates operation selection to the =funct= field.
+#+END_SOLUTION
+
+** TF 27
+
+For =jal= (jump and link) in the single-cycle MIPS datapath (without branch delay slots), the return address saved into =$ra= is =PC + 4=.
+
+#+BEGIN_SOLUTION
+*True* — Saving =PC + 4= ensures that =jr= =$ra= returns to the instruction immediately following =jal=.
+#+END_SOLUTION
+
+** TF 28
+
+In the single-cycle datapath, if =ALUOp= is stuck at =00= (add), =beq= will still function correctly as long as =Branch= and =Zero= operate normally.
+
+#+BEGIN_SOLUTION
+*False* — =beq= requires subtraction (~ALUOp = 01~) to test equality via =Zero=; with ~ALUOp = 00~, the ALU adds the two operands instead.
+#+END_SOLUTION
+
+** TF 29
+
+Sign-extending a 16-bit two's-complement negative number to 32 bits preserves its arithmetic value by replicating bit 15 into bits =[31:16]=.
+
+#+BEGIN_SOLUTION
+*True* — Replicating the sign bit into the upper 16 bits preserves the exact two's-complement value in 32-bit representation.
+#+END_SOLUTION
+
+** TF 30
+
+If =MemtoReg= is stuck at =1=, then =sw= will write incorrect data into the register file.
+
+#+BEGIN_SOLUTION
+*False* — =sw= has ~RegWrite = 0~, so the register file ignores the =MemtoReg= multiplexer output regardless of its value.
+#+END_SOLUTION
+
+** TF 31
+
+In the single-cycle MIPS datapath, the =PC= register is updated on every clock cycle, even during a =nop= (=sll= =$zero=, =$zero=, =0=).
+
+#+BEGIN_SOLUTION
+*True* — Every non-halted instruction advances =PC= (normally to =PC + 4=) at the active clock edge.
+#+END_SOLUTION
+
+** TF 32
+
+Increasing the register file's write-enable (=RegWrite=) setup time affects the critical path of =sw= in a single-cycle MIPS processor.
+
+#+BEGIN_SOLUTION
+*False* — =sw= sets ~RegWrite = 0~ and ends its critical path at the Data Memory write port rather than the register file write port.
+#+END_SOLUTION
+
+* Multi-Cycle & 5-Stage Pipelining (TF 33–50)
+
+** TF 33
+
+In a multi-cycle MIPS processor, a single unified memory can be shared for both instruction fetch and data access because they occur in different clock cycles.
+
+#+BEGIN_SOLUTION
+*True* — Instruction fetch happens in Cycle 1 (=IF=), whereas data memory access for =lw= / =sw= happens in Cycle 4 (=MEM=), avoiding structural conflict.
+#+END_SOLUTION
+
+** TF 34
+
+In a multi-cycle MIPS processor, every instruction takes the exact same number of clock cycles to execute.
+
+#+BEGIN_SOLUTION
+*False* — Multi-cycle execution varies by instruction class: 3 cycles for =beq= / =j=, 4 for R-type / =sw=, and 5 for =lw=.
+#+END_SOLUTION
+
+** TF 35
+
+In the 5-stage MIPS pipeline (=IF=, =ID=, =EX=, =MEM=, =WB=), the ideal hazard-free CPI approaches =1=, even though each instruction still takes 5 cycles of latency.
+
+#+BEGIN_SOLUTION
+*True* — Pipelining overlaps 5 instructions simultaneously, completing one instruction per cycle (~CPI = 1~) while each instruction spans 5 stages.
+#+END_SOLUTION
+
+** TF 36
+
+In the 5-stage pipelined MIPS datapath, the 5-bit destination register number (=WriteReg=) must be passed through =ID/EX=, =EX/MEM=, and =MEM/WB= alongside the data.
+
+#+BEGIN_SOLUTION
+*True* — If =WB= read the destination register field from =IF/ID= instead of =MEM/WB=, it would overwrite the register of a younger instruction currently in =ID=.
+#+END_SOLUTION
+
+** TF 37
+
+In the 5-stage pipeline, writing to the register file in the first half of the clock cycle and reading from it in the second half eliminates all RAW data hazards.
+
+#+BEGIN_SOLUTION
+*False* — Split-cycle register access only resolves the 3-cycle-apart =WB=-to-=ID= hazard; 1-cycle and 2-cycle RAW hazards still require forwarding or stalling.
+#+END_SOLUTION
+
+** TF 38
+
+In a 5-stage pipeline with split-cycle register file access (write in the first half, read in the second half), an instruction in =WB= can pass its result to an instruction in =ID= without any forwarding paths.
+
+#+BEGIN_SOLUTION
+*True* — Because =WB= writes in the first half of the cycle and =ID= reads in the second half, =ID= observes the newly written value in the same cycle.
+#+END_SOLUTION
+
+** TF 39
+
+In a multi-cycle MIPS processor, both =IR= (Instruction Register) and =MDR= (Memory Data Register) are overwritten on every clock cycle.
+
+#+BEGIN_SOLUTION
+*False* — =IR= is only enabled (~IRWrite = 1~) during the =IF= stage so the fetched instruction is preserved across subsequent cycles.
+#+END_SOLUTION
+
+** TF 40
+
+Balancing pipeline stage delays so that all 5 stages have equal propagation delay maximizes the achievable clock frequency.
+
+#+BEGIN_SOLUTION
+*True* — Because pipeline clock period is bounded by the slowest stage, equalizing stage delays minimizes the maximum stage delay.
+#+END_SOLUTION
+
+** TF 41
+
+In the 5-stage MIPS pipeline, =sw= does not perform a register write in =WB=, so it exits the pipeline immediately after =MEM= in 4 cycles.
+
+#+BEGIN_SOLUTION
+*False* — =sw= still passes through the =WB= stage with ~RegWrite = 0~ so all instructions maintain uniform 5-stage progression.
+#+END_SOLUTION
+
+** TF 42
+
+A structural hazard occurs in the 5-stage MIPS pipeline if a single-ported unified cache is used for both =IF= and =MEM= stages without separate I-cache and D-cache.
+
+#+BEGIN_SOLUTION
+*True* — When an =lw= / =sw= in =MEM= accesses memory in the same cycle another instruction is fetched in =IF=, a single-ported unified memory causes a structural hazard.
+#+END_SOLUTION
+
+** TF 43
+
+In the 5-stage pipeline, control signals generated in =ID= are stored in =ID/EX=, =EX/MEM=, and =MEM/WB= and consumed stage-by-stage as the instruction advances.
+
+#+BEGIN_SOLUTION
+*True* — Pipelining the control signals ensures each stage applies the control bits belonging to the instruction currently in that stage.
+#+END_SOLUTION
+
+** TF 44
+
+If the stages of a 5-stage pipeline have combinational delays of =200 ps=, =150 ps=, =250 ps=, =300 ps=, and =100 ps= (ignoring register overhead), the maximum clock frequency is $1 / (200 "ps") = 5 "GHz"$.
+
+#+BEGIN_SOLUTION
+*False* — The clock period is constrained by the slowest stage (=300 ps=), giving a maximum clock frequency of $1 / (300 "ps") approx 3.33 "GHz"$.
+#+END_SOLUTION
+
+** TF 45
+
+In a multi-cycle MIPS processor, the single ALU is reused in Cycle 1 (=IF=) to compute =PC + 4= and in Cycle 2 (=ID=) to pre-compute the branch target address.
+
+#+BEGIN_SOLUTION
+*True* — Reusing the single ALU across cycles allows =IF= to compute =PC + 4= and =ID= to compute =PC + 4 + (SignExt(imm16) << 2)= before =EX=.
+#+END_SOLUTION
+
+** TF 46
+
+Pipeline registers (=IF/ID=, =ID/EX=, =EX/MEM=, =MEM/WB=) are level-sensitive D-latches rather than edge-triggered flip-flops.
+
+#+BEGIN_SOLUTION
+*False* — Pipeline registers must be edge-triggered flip-flops so that stage outputs are captured cleanly on the clock edge without racing through multiple stages.
+#+END_SOLUTION
+
+** TF 47
+
+In the 5-stage pipeline, =PCWrite= is normally =1= every cycle unless a stall (such as a load-use hazard) freezes =PC=.
+
+#+BEGIN_SOLUTION
+*True* — Freezing =PC= via ~PCWrite = 0~ holds the current fetch address during a pipeline stall.
+#+END_SOLUTION
+
+** TF 48
+
+A =nop= bubble injected into the 5-stage pipeline (by zeroing =ID/EX= control signals) still modifies =PC= when it reaches =MEM=.
+
+#+BEGIN_SOLUTION
+*False* — Zeroing control signals sets ~RegWrite = 0~, ~MemWrite = 0~, ~MemRead = 0~, and ~Branch = 0~, so the bubble has zero architectural side effects.
+#+END_SOLUTION
+
+** TF 49
+
+In a multi-cycle MIPS processor, =PCWriteCond= is =1= during the =beq= =EX= cycle so that =PC= is updated with =ALUOut= only when ~Zero = 1~.
+
+#+BEGIN_SOLUTION
+*True* — The effective PC write enable is =PCWrite | (PCWriteCond & Zero)=, updating =PC= conditionally on branch equality.
+#+END_SOLUTION
+
+** TF 50
+
+Deepening a pipeline from 5 stages to 50 stages always yields a $10 times$ speedup on real programs.
+
+#+BEGIN_SOLUTION
+*False* — Deeper pipelines suffer higher branch misprediction penalties, more frequent hazard stalls, and non-negligible pipeline register overhead that limit real speedup.
+#+END_SOLUTION
+
+* Pipeline Hazards, Forwarding & Branch Prediction (TF 51–70)
+
+** TF 51
+
+In the 5-stage MIPS pipeline with full =EX/MEM= and =MEM/WB= forwarding, =add= =$t0=, =$t1=, =$t2= immediately followed by =sub= =$t3=, =$t0=, =$t4= requires 1 stall cycle.
+
+#+BEGIN_SOLUTION
+*False* — The =EX/MEM= forwarding path routes the =add= result directly from =EX/MEM.ALUResult= to the ALU input of =sub= with zero stall cycles.
+#+END_SOLUTION
+
+** TF 52
+
+A load-use data hazard (=lw $t0, 0($t1)= immediately followed by =add $t2, $t0, $t3=) cannot be resolved by forwarding alone and requires at least 1 stall cycle.
+
+#+BEGIN_SOLUTION
+*True* — =lw= does not produce its data until the end of the =MEM= stage, which is too late for the dependent =add= entering =EX= on the next cycle.
+#+END_SOLUTION
+
+** TF 53
+
+In the forwarding unit, checking ~EX/MEM.RegisterRd != 0~ and ~MEM/WB.RegisterRd != 0~ is necessary to prevent forwarding a non-zero value when an earlier instruction targets =$zero=.
+
+#+BEGIN_SOLUTION
+*True* — Because =$zero= is hardwired to =0=, forwarding a non-zero ALU or memory result from an instruction targeting =$zero= would corrupt the consumer.
+#+END_SOLUTION
+
+** TF 54
+
+When a double data hazard occurs—both =EX/MEM= and =MEM/WB= match the same source register in =ID/EX= and both have ~RegWrite = 1~—the forwarding unit must prioritize =MEM/WB= over =EX/MEM=.
+
+#+BEGIN_SOLUTION
+*False* — =EX/MEM= holds the younger (most recent) instruction's result, so =EX/MEM= must take priority over =MEM/WB=.
+#+END_SOLUTION
+
+** TF 55
+
+The load-use hazard detection unit checks ~ID/EX.MemRead && (ID/EX.RegisterRt == IF/ID.RegisterRs || ID/EX.RegisterRt == IF/ID.RegisterRt)~.
+
+#+BEGIN_SOLUTION
+*True* — =lw= writes to =rt= (not =rd=), so comparing =ID/EX.RegisterRt= against both source registers in =IF/ID= detects any immediate load-use dependency.
+#+END_SOLUTION
+
+** TF 56
+
+When a load-use hazard is detected in =ID=, the hazard detection unit sets ~PCWrite = 0~, ~IF/IDWrite = 0~, and flushes =IF/ID= to =0=.
+
+#+BEGIN_SOLUTION
+*False* — It zeroes the =ID/EX= control signals to inject a NOP bubble into =EX=, while keeping =IF/ID= intact (~IF/IDWrite = 0~) so the stalled instruction can re-decode next cycle.
+#+END_SOLUTION
+
+** TF 57
+
+For =sw $t1, 0($t0)= immediately following =add $t1, $t2, $t3=, forwarding the new =$t1= value to =EX/MEM.WriteData= requires reading from the =ForwardB= multiplexer output rather than directly from =ID/EX.ReadData2=.
+
+#+BEGIN_SOLUTION
+*True* — =ForwardB= sits before the =ALUSrc= mux, so tapping =EX/MEM.WriteData= from the =ForwardB= output ensures =sw= stores the forwarded =$t1= value.
+#+END_SOLUTION
+
+** TF 58
+
+If =beq= is resolved in the =EX= stage (assuming predict-not-taken), a taken branch incurs a 2-cycle flush penalty (=IF/ID= and =ID/EX= must be flushed).
+
+#+BEGIN_SOLUTION
+*True* — When =beq= resolves in =EX=, two younger instructions have already entered =IF= and =ID=, so both =IF/ID= and =ID/EX= must be squashed.
+#+END_SOLUTION
+
+** TF 59
+
+Moving =beq= resolution from =EX= to =ID= (using a dedicated equality comparator in =ID=) reduces the taken-branch penalty from 2 cycles to 1 cycle, but introduces new data hazards if the branch operands were just produced in =EX= or =MEM=.
+
+#+BEGIN_SOLUTION
+*True* — Resolving in =ID= only requires flushing =IF/ID= (1 cycle), but comparing registers in =ID= means an immediately preceding ALU instruction or =lw= requires forwarding or stalling into =ID=.
+#+END_SOLUTION
+
+** TF 60
+
+A =lw= instruction followed immediately by a dependent =beq= requires 2 stall cycles when =beq= is resolved in =ID= (assuming =MEM/WB= forwarding to =ID=).
+
+#+BEGIN_SOLUTION
+*True* — =lw= data is only available after =MEM= (end of cycle 4), so =beq= in =ID= must stall for 2 cycles before reading the forwarded value.
+#+END_SOLUTION
+
+** TF 61
+
+In a 1-bit branch predictor, an inner loop that iterates 10 times inside an outer loop will mispredict only once per execution of the inner loop.
+
+#+BEGIN_SOLUTION
+*False* — A 1-bit predictor mispredicts twice per inner-loop invocation: once on loop exit (flipping to Not-Taken) and again on the next outer-loop entry.
+#+END_SOLUTION
+
+** TF 62
+
+A 2-bit saturating counter branch predictor reduces nested-loop mispredictions to once per inner-loop invocation (on loop exit) because a single Not-Taken exit does not flip the prediction away from Taken.
+
+#+BEGIN_SOLUTION
+*True* — Starting in =Strongly Taken= (=11=), one Not-Taken exit moves the counter to =Weakly Taken= (=10=), so the next entry still predicts Taken.
+#+END_SOLUTION
+
+** TF 63
+
+A Branch Target Buffer (BTB) stores only the predicted direction (Taken or Not-Taken), so the processor must still wait until =ID= to compute the branch target address.
+
+#+BEGIN_SOLUTION
+*False* — A BTB caches the branch target address indexed by =PC= during =IF=, allowing zero-cycle target redirection when predicted Taken.
+#+END_SOLUTION
+
+** TF 64
+
+WAW (Write-After-Write) and WAR (Write-After-Read) hazards occur frequently in the in-order 5-stage MIPS pipeline.
+
+#+BEGIN_SOLUTION
+*False* — Because all instructions read in =ID= and write in =WB= in strict program order, only RAW hazards occur in the standard 5-stage MIPS pipeline.
+#+END_SOLUTION
+
+** TF 65
+
+Forwarding from =MEM/WB= to =EX= is only needed for =lw= instructions and never for R-type instructions.
+
+#+BEGIN_SOLUTION
+*False* — An R-type instruction separated by one independent instruction from its consumer (2 cycles apart) sits in =MEM/WB= when the consumer is in =EX=, requiring =MEM/WB= forwarding.
+#+END_SOLUTION
+
+** TF 66
+
+In the 5-stage MIPS pipeline, =lw $t0, 0($t1)= followed immediately by =sw $t0, 4($t2)= requires a 1-cycle stall if there is no =MEM=-to-=MEM= store-data forwarding path.
+
+#+BEGIN_SOLUTION
+*True* — If =sw= needs =$t0= in =EX= at =ForwardB= (to populate =EX/MEM.WriteData=), =lw= in =MEM= has not yet produced =$t0=, requiring a 1-cycle stall without a dedicated =MEM=-to-=MEM= path.
+#+END_SOLUTION
+
+** TF 67
+
+Static "predict-not-taken" branch handling flushes =IF/ID= whenever the branch is actually not taken.
+
+#+BEGIN_SOLUTION
+*False* — Under predict-not-taken, sequential =PC + 4= instructions are already in the pipeline, so a not-taken branch incurs zero flush penalty.
+#+END_SOLUTION
+
+** TF 68
+
+When =beq= is resolved in =ID= and an immediately preceding =add= writes one of the branch's source registers, =EX/MEM=-to-=ID= forwarding alone resolves the hazard with zero stalls.
+
+#+BEGIN_SOLUTION
+*False* — At the cycle =beq= is in =ID=, the preceding =add= is only in =EX= (not yet in =EX/MEM=), so 1 stall cycle is still needed before =EX/MEM=-to-=ID= forwarding can supply the value.
+#+END_SOLUTION
+
+** TF 69
+
+In a 2-bit branch predictor with states =00= (SNT), =01= (WNT), =10= (WT), =11= (ST), if the predictor starts in =01= (WNT) and the actual outcome is Taken, the next state is =10= (WT).
+
+#+BEGIN_SOLUTION
+*True* — Incrementing the 2-bit saturating counter from =01= moves it to =10=, crossing the threshold to predict Taken.
+#+END_SOLUTION
+
+** TF 70
+
+Delayed branching (with 1 branch delay slot) requires hardware to flush the instruction immediately following the branch whenever the branch is taken.
+
+#+BEGIN_SOLUTION
+*False* — In a branch delay slot architecture, the instruction immediately following the branch is always executed regardless of whether the branch is taken.
+#+END_SOLUTION
+
+* Memory Hierarchy & Caches (TF 71–85)
+
+** TF 71
+
+Temporal locality refers to the tendency of a program to access memory locations whose addresses are numerically close to recently accessed addresses.
+
+#+BEGIN_SOLUTION
+*False* — That is spatial locality; temporal locality means recently accessed items are likely to be accessed again soon.
+#+END_SOLUTION
+
+** TF 72
+
+Increasing cache block size (while keeping total cache capacity constant) always reduces the overall miss rate.
+
+#+BEGIN_SOLUTION
+*False* — Larger blocks exploit spatial locality up to a point, but eventually increase conflict/capacity misses (fewer blocks in the cache) and raise the miss penalty.
+#+END_SOLUTION
+
+** TF 73
+
+A 32 KB, 4-way set-associative cache with 64-byte blocks and 32-bit byte-addressed memory has 128 sets, a 7-bit index, a 6-bit block offset, and a 19-bit tag.
+
+#+BEGIN_SOLUTION
+*True* — There are $32 "KB" / 64 "B" = 512$ blocks and $512 / 4 = 128 = 2^7$ sets (7-bit index), 6-bit offset ($log_2(64) = 6$), and 19-bit tag ($32 - 7 - 6 = 19$).
+#+END_SOLUTION
+
+** TF 74
+
+In a direct-mapped cache, two memory addresses that share the same index bits but have different tag bits will cause conflict misses if accessed alternately ("ping-ponging"), even when the rest of the cache is empty.
+
+#+BEGIN_SOLUTION
+*True* — Each index maps to a single cache line in a direct-mapped cache, so alternating between two colliding addresses evicts one another on every access.
+#+END_SOLUTION
+
+** TF 75
+
+Increasing associativity from direct-mapped to 2-way set-associative eliminates all compulsory (cold) misses.
+
+#+BEGIN_SOLUTION
+*False* — Compulsory misses occur on the very first access to a block and cannot be eliminated by increasing associativity.
+#+END_SOLUTION
+
+** TF 76
+
+A write-back cache requires a dirty bit per cache block to track whether the block has been modified since it was loaded from lower-level memory.
+
+#+BEGIN_SOLUTION
+*True* — The dirty bit tells the cache controller whether an evicted block must be written back to the next memory level or can simply be discarded.
+#+END_SOLUTION
+
+** TF 77
+
+In a write-through cache, every =sw= hit must wait for main memory to update unless a write buffer is used.
+
+#+BEGIN_SOLUTION
+*True* — Write-through immediately propagates every store to the lower level, so without a write buffer the processor stalls on every write.
+#+END_SOLUTION
+
+** TF 78
+
+Using a no-write-allocate (write-around) policy on a write miss means the missed block is first loaded into the cache before being updated.
+
+#+BEGIN_SOLUTION
+*False* — No-write-allocate writes directly to the lower memory level without loading the block into the cache; write-allocate loads the block into the cache.
+#+END_SOLUTION
+
+** TF 79
+
+Average Memory Access Time (AMAT) is given by $"Hit Time" + "Miss Rate" times "Miss Penalty"$.
+
+#+BEGIN_SOLUTION
+*True* — Every access pays the hit time, and the fraction of accesses that miss additionally pays the miss penalty.
+#+END_SOLUTION
+
+** TF 80
+
+A fully associative cache has zero index bits because any memory block can be placed in any cache line.
+
+#+BEGIN_SOLUTION
+*True* — With only 1 set containing all cache lines, there are $log_2(1) = 0$ index bits, and the entire upper address forms the tag.
+#+END_SOLUTION
+
+** TF 81
+
+Splitting a single L1 cache into separate L1-I and L1-D caches prevents =IF= / =MEM= structural hazards in a pipeline, though each half has less capacity than a unified cache of the same total size.
+
+#+BEGIN_SOLUTION
+*True* — Separate L1-I and L1-D caches eliminate the =IF= / =MEM= structural hazard in pipelined CPUs at the cost of rigid capacity partitioning.
+#+END_SOLUTION
+
+** TF 82
+
+In a 2-way set-associative cache using LRU (Least Recently Used) replacement, accessing block =A=, then =B=, then =A=, then =C= (all mapping to the same set) will evict =A= when =C= is loaded.
+
+#+BEGIN_SOLUTION
+*False* — Re-accessing =A= makes =A= the Most Recently Used block, so =B= becomes LRU and is evicted when =C= arrives.
+#+END_SOLUTION
+
+** TF 83
+
+Capacity misses occur when the working set of a program exceeds the total size of the cache, even if the cache were fully associative.
+
+#+BEGIN_SOLUTION
+*True* — By the 3C model, capacity misses are those that persist in a fully associative cache of the same capacity.
+#+END_SOLUTION
+
+** TF 84
+
+Doubling the cache block size from 32 B to 64 B while keeping total cache size and associativity fixed doubles the number of sets in the cache.
+
+#+BEGIN_SOLUTION
+*False* — Doubling the block size halves the number of blocks and therefore halves the number of sets when total capacity and associativity are constant.
+#+END_SOLUTION
+
+** TF 85
+
+Adding an L2 cache reduces the effective miss penalty seen by the L1 cache on L1 misses that hit in L2, lowering overall AMAT.
+
+#+BEGIN_SOLUTION
+*True* — An L1 miss that hits in L2 pays only the L2 hit time rather than the full main-memory miss penalty.
+#+END_SOLUTION
+
+* Procedures, Stack & MIPS ISA Traps (TF 86–95)
+
+** TF 86
+
+Under the MIPS calling convention, saved registers (=$s0=–=$s7=) are callee-saved, meaning a called function must preserve their values on the stack before modifying them and restore them before returning.
+
+#+BEGIN_SOLUTION
+*True* — Callees must save and restore any =$s0=–=$s7= registers they overwrite so the caller's values remain intact.
+#+END_SOLUTION
+
+** TF 87
+
+Temporary registers (=$t0=–=$t9=) are callee-saved, so a caller can assume =$t0= is unchanged after a =jal= instruction.
+
+#+BEGIN_SOLUTION
+*False* — =$t0=–=$t9= are caller-saved, meaning a callee may freely overwrite them without saving them.
+#+END_SOLUTION
+
+** TF 88
+
+A non-leaf procedure (one that calls another procedure via =jal=) must save =$ra= onto the stack before making the nested call, or its original return address will be overwritten.
+
+#+BEGIN_SOLUTION
+*True* — Because =jal= unconditionally writes =PC + 4= into =$ra=, a non-leaf function must spill =$ra= to the stack first.
+#+END_SOLUTION
+
+** TF 89
+
+In MIPS, the stack grows toward higher memory addresses, so pushing a word onto the stack requires incrementing =$sp= by 4 (=addi= =$sp=, =$sp=, =4=).
+
+#+BEGIN_SOLUTION
+*False* — The MIPS stack grows downward toward lower addresses, so pushing a word requires decrementing =$sp= (=addi= =$sp=, =$sp=, =-4=).
+#+END_SOLUTION
+
+** TF 90
+
+The instruction =srl= =$t0=, =$t1=, =1= always divides a signed two's-complement integer in =$t1= by 2.
+
+#+BEGIN_SOLUTION
+*False* — =srl= shifts in =0= at the MSB, turning negative numbers positive; =sra= (shift right arithmetic) preserves the sign bit for signed division by powers of 2.
+#+END_SOLUTION
+
+** TF 91
+
+In MIPS, =bne= =$t0=, =$t1=, =Label= is a pseudo-instruction that the assembler expands into =beq= followed by =j=.
+
+#+BEGIN_SOLUTION
+*False* — =bne= is a native MIPS I-type hardware instruction (opcode =0x05=), whereas branch-on-less-than (=blt=) is a pseudo-instruction.
+#+END_SOLUTION
+
+** TF 92
+
+The =lw= (load word) instruction in MIPS requires the effective memory address to be a multiple of 4 (word-aligned), or an alignment exception occurs.
+
+#+BEGIN_SOLUTION
+*True* — Standard MIPS enforces natural word alignment, requiring the two least-significant address bits of =lw= / =sw= to be =00=.
+#+END_SOLUTION
+
+** TF 93
+
+When =add= =$t0=, =$t1=, =$t2= produces a signed two's-complement overflow, MIPS raises an arithmetic overflow exception, whereas =addu= =$t0=, =$t1=, =$t2= ignores overflow.
+
+#+BEGIN_SOLUTION
+*True* — =add= / =addi= trap on signed overflow, while =addu= / =addiu= perform wrap-around modulo-$2^(32)$ arithmetic without trapping.
+#+END_SOLUTION
+
+** TF 94
+
+A leaf procedure that uses only =$t0=, =$t1=, and =$a0= must still allocate a stack frame to save =$ra=.
+
+#+BEGIN_SOLUTION
+*False* — A leaf procedure never executes =jal=, so =$ra= is never overwritten and no stack frame is needed.
+#+END_SOLUTION
+
+** TF 95
+
+The =slt= =$t0=, =$t1=, =$t2= instruction performs an unsigned comparison between =$t1= and =$t2=.
+
+#+BEGIN_SOLUTION
+*False* — =slt= performs a signed comparison; =sltu= performs an unsigned comparison.
+#+END_SOLUTION
+
+* Number Systems, IEEE 754 & Performance (TF 96–100)
+
+** TF 96
+
+In 32-bit IEEE 754 single-precision floating point (1 sign bit, 8 exponent bits with bias 127, 23 fraction bits), the value =-1.5= is represented in hexadecimal as =0xBFC00000=.
+
+#+BEGIN_SOLUTION
+*True* — Sign = =1=, biased exponent = $0 + 127 = 127$ (=01111111=), and fraction bits are ~.100...0~, which packs into =0xBFC00000=.
+#+END_SOLUTION
+
+** TF 97
+
+In 32-bit IEEE 754 single-precision floating point, an all-ones exponent (=255=) with a non-zero fraction represents $plus.minus infinity$.
+
+#+BEGIN_SOLUTION
+*False* — An all-ones exponent with a zero fraction represents $plus.minus infinity$; a non-zero fraction represents =NaN= (Not a Number).
+#+END_SOLUTION
+
+** TF 98
+
+In =N=-bit two's-complement representation, the range of representable integers is symmetric: $[-(2^(N-1) - 1), +(2^(N-1) - 1)]$.
+
+#+BEGIN_SOLUTION
+*False* — Two's-complement is asymmetric with one extra negative value, spanning $[-2^(N-1), +2^(N-1) - 1]$.
+#+END_SOLUTION
+
+** TF 99
+
+According to Amdahl's Law, if 20% of a program's execution time cannot be parallelized, the maximum possible speedup even with infinitely many processors is $5 times$.
+
+#+BEGIN_SOLUTION
+*True* — By Amdahl's Law, $"Speedup"_max = 1 / (1 - f) = 1 / 0.20 = 5$.
+#+END_SOLUTION
+
+** TF 100
+
+CPU execution time equals $"IC" times "CPI" times "Clock Frequency"$, so doubling the clock frequency always doubles CPU execution time.
+
+#+BEGIN_SOLUTION
+*False* — CPU execution time is $"IC" times "CPI" / "Clock Frequency"$, so higher clock frequency reduces execution time.
+#+END_SOLUTION
+
+#+NAME: ex-tf-addu-wrap
+#+EXERCISE: Exercise F3 — Verify unsigned wrap-around with addu
+#+CHECK: -2147483648
+#+BEGIN_SRC mips
+.text
+main:
+    li   $t0, 0x7FFFFFFF
+    li   $t1, 1
+    addu $a0, $t0, $t1       # wraps to 0x80000000 = -2147483648 signed
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+    li   $v0, 10
+    syscall
+#+END_SRC
+#+RESULTS:
+: -2147483648
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026) — Lectures 2–8, LX, Tutorials 1–10, Labs 1–4, Homework 1 & 2
+Patterson & Hennessy, Computer Organization and Design (MIPS Edition), Chapters 1–5
+#+END_SRC

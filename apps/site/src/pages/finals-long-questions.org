@@ -1,0 +1,243 @@
+#+TITLE: Finals Practice: 5 Long-Form Exam Questions
+#+SUBTITLE: Timed multi-part HKUST ELEC2350 final exam problems with hints and full worked solutions
+
+These five multi-part questions match the point structure, causal cross-linking, and trap density of HKUST ELEC2350 finals (HW2, T7–T10, Labs 3–4). Budget 25–30 minutes per question on paper before opening the hint or worked solution folds.
+
+* What actually matters
+
+- Every long question tests how layers connect: single-cycle stuck-at faults and extensions ([[single-cycle-datapath-and-control]]), 5-stage pipeline hazard grids and speedup ([[pipeline-hazards-and-forwarding]]), direct-mapped cache traces and AMAT ([[memory-hierarchy-and-finals-gym]]), and stack-frame conventions paired with Amdahl's Law ([[procedures-and-the-stack]], [[performance-and-amdahl]]).
+- Always write the governing control table, bit-field split, or equation first to protect full partial credit.
+
+* Long Question 1: Single-Cycle Stuck-At Faults and Datapath Extension (20 pts)
+
+Consider the standard MIPS single-cycle datapath (supporting R-type, =lw=, =sw=, =beq=, =j=) with control signals =RegDst=, =ALUSrc=, =MemtoReg=, =RegWrite=, =MemRead=, =MemWrite=, =Branch=, =Jump=, and =ALUOp[1:0]=.
+
+- *(a) (10 pts)* For each single stuck-at hardware fault below, state /every/ instruction class (R-type, =lw=, =sw=, =beq=, =j=) that breaks (or can behave incorrectly) and explain why in 1–2 sentences: ~RegDst = 1~, ~MemRead = 1~, ~Branch = 1~, ~MemtoReg = 0~, and ~ALUOp1 = 0~.
+- *(b) (10 pts)* Extend this single-cycle datapath to support =jal target= (~$ra = PC + 4; PC = JumpAddr~) and =jr rs= (~PC = R[rs]~). Describe the minimal hardware additions (new or widened muxes and control signals), write the new rows of the Main Control truth table for =jal= (~op = 000011~) and =jr= (~op = 000000, funct = 001000~) with valid don't-cares (=X=), and explain how =jr= is distinguished from =add=.
+
+#+BEGIN_HINT
+For part (a), apply the three-step fault check from [[single-cycle-datapath-and-control]]: check if the row differs from the stuck value, verify it is not =X=, and check whether registers, memory, or =PC= are corrupted. For part (b), remember =jr= shares ~opcode = 000000~ with R-type instructions, so =funct= must gate both =JumpReg= and =RegWrite=.
+#+END_HINT
+
+#+BEGIN_SOLUTION
+*(a) Stuck-at fault analysis*
+
+- ~RegDst = 1~: =lw= breaks because it writes to =Instr[15:11]= (bits of the 16-bit immediate) instead of =rt=. R-type still works; =sw=, =beq=, and =j= have ~RegWrite = 0~ so they are unaffected.
+- ~MemRead = 1~: no instruction breaks (assuming no invalid-address fault), because R-type has ~MemtoReg = 0~ (ignores DMem Read Data) and =sw=, =beq=, =j= have ~RegWrite = 0~.
+- ~Branch = 1~: any non-branch instruction (R-type, =lw=, =sw=) whose ALU output happens to be =0= (~Zero = 1~) spuriously branches. =j= is unaffected as long as the =Jump= mux sits after the =PCSrc= mux.
+- ~MemtoReg = 0~: =lw= breaks because it writes the effective memory address (ALU result) into =rt= instead of the loaded data word. R-type works; =sw=, =beq=, and =j= do not write registers.
+- ~ALUOp1 = 0~: all R-type instructions except =add= break. With ~ALUOp = 00~, ALU Control ignores =funct= and forces =add= (=0010=) for =sub=, =and=, =or=, and =slt=.
+
+*(b) Datapath extensions for =jal= and =jr=*
+
+- *Hardware changes for =jal=*: widen the =RegDst= mux from 2:1 to 3:1 so ~RegDst = 10~ selects hardwired constant =31= (=$ra=); widen the =MemtoReg= mux from 2:1 to 3:1 so ~MemtoReg = 10~ selects =PC + 4=.
+- *Hardware changes for =jr=*: add a 2:1 mux before =PC= (after the =Jump= mux) controlled by =JumpReg= that selects =ReadData1= (=R[rs]=). Because =jr= has ~opcode = 000000~ (identical to =add=), Main Control alone cannot detect it: ALU Control (or a ~funct == 001000~ comparator gated with R-type) asserts ~JumpReg = 1~ and suppresses =RegWrite= (~RegWrite_eff = RegWrite AND NOT JumpReg~).
+
+| Instr | Opcode / funct | RegDst | ALUSrc | MemtoReg | RegWrite | MemRead | MemWrite | Branch | Jump | JumpReg | ALUOp |
+|-------+----------------+--------+--------+----------+----------+---------+----------+--------+------+---------+-------|
+| =jal= | =000011= | =10= | =X= | =10= | =1= | =0= | =0= | =0= | =1= | =0= | =XX= |
+| =jr= | =000000= / =001000= | =X= | =X= | =X= | =0= | =0= | =0= | =0= | =X= | =1= | =XX= |
+#+END_SOLUTION
+
+* Long Question 2: Single-Cycle Signal Trace and Critical-Path Timing (20 pts)
+
+Suppose a single-cycle MIPS processor has the following component latencies: ~IMEM = 250 ps~, ~DMEM = 250 ps~, ~ALU = 200 ps~, ~RegFile Read = 150 ps~, ~RegFile Write (setup) = 50 ps~, ~Adders (PC+4, Branch) = 150 ps~, ~Control = 80 ps~, ~ALUControl = 40 ps~, ~SignExt = 30 ps~, ~MUX = 25 ps~, ~AND gate = 15 ps~, and ~PC clk-to-q = 30 ps~.
+
+- *(a) (8 pts)* Compute the minimum clock period $T_"clk"$ by tracing the critical path of =lw= (explicitly taking the maximum of the parallel path delays at every branch). What is the maximum clock frequency in GHz?
+- *(b) (12 pts)* Trace the instruction =0x11200004= (=beq $t1, $zero, 4=) stored at ~PC = 0x00401080~, given ~$t1 = 0~. State the exact values of =Opcode[31:26]=, =rs=, =rt=, =imm16=, all Main Control signals (=RegDst=, =ALUSrc=, =MemtoReg=, =RegWrite=, =MemRead=, =MemWrite=, =Branch=, =Jump=, =ALUOp[1:0]=), =ALUControl[3:0]=, =ALU Result=, =Zero=, =PCSrc=, and the next =PC= in 8-digit hex.
+
+#+BEGIN_HINT
+At the input to the ALU, four paths race in parallel after IMEM: =RegFile Read + ALUSrc Mux=, =SignExt + ALUSrc Mux=, =Control + ALUSrc Mux=, and =Control + ALUControl=. For part (b), always compute branch targets from =PC + 4=, never =PC=.
+#+END_HINT
+
+#+BEGIN_SOLUTION
+*(a) Critical path of =lw=*
+
+- =PC clk-to-q= = =30 ps=, then =IMEM= = =250 ps= (cumulative =280 ps=).
+- Parallel race to the ALU inputs: =RegFile Read + ALUSrc Mux= ($150 + 25 = 175 "ps"$), =SignExt + ALUSrc Mux= ($30 + 25 = 55 "ps"$), =Control + ALUSrc Mux= ($80 + 25 = 105 "ps"$), and =Control + ALUControl= ($80 + 40 = 120 "ps"$). The maximum is =175 ps= (cumulative $280 + 175 = 455 "ps"$).
+- =ALU= = =200 ps= (cumulative =655 ps=).
+- =DMEM= = =250 ps= (cumulative =905 ps=).
+- =MemtoReg Mux= = =25 ps= (cumulative =930 ps=).
+- =RegFile Write (setup)= = =50 ps= (cumulative =980 ps=).
+- Therefore $T_"clk,min" = 980 "ps"$ and $f_"max" = 1 / (980 times 10^(-12)) approx 1.02 "GHz"$.
+
+*(b) Trace of =0x11200004= (=beq $t1, $zero, 4=) at =0x00401080=*
+
+- Binary split: =000100 01001 00000 0000000000000100=, giving ~Opcode = 000100~ (=4=), ~rs = 01001~ (=9= = =$t1=), ~rt = 00000~ (=0= = =$zero=), and ~imm16 = 0x0004~ (=4=).
+- Main Control: ~RegDst = X~, ~ALUSrc = 0~, ~MemtoReg = X~, ~RegWrite = 0~, ~MemRead = 0~, ~MemWrite = 0~, ~Branch = 1~, ~Jump = 0~, ~ALUOp = 01~.
+- ALU Control: ~ALUControl = 0110~ (subtract).
+- Execution: ~ALU Result = 0 - 0 = 0~, ~Zero = 1~, ~PCSrc = Branch AND Zero = 1~.
+- Next =PC=: ~(0x00401080 + 4) + (4 << 2) = 0x00401084 + 0x10 = 0x00401094~.
+#+END_SOLUTION
+
+* Long Question 3: 5-Stage Pipeline Hazards, Forwarding, and Speedup (25 pts)
+
+Consider the following 5-instruction MIPS sequence running on a 5-stage pipeline (=IF=, =ID=, =EX=, =MEM=, =WB=) with full EX/MEM and MEM/WB forwarding, Load-Use hazard detection, and a split-cycle Register File (write first half, read second half):
+
+#+BEGIN_SRC text
+I1: lw   $t1, 0($s3)
+I2: lw   $t2, 16($t1)
+I3: add  $t3, $t2, $s4
+I4: sub  $t4, $t3, $t1
+I5: sw   $t4, 8($t3)
+#+END_SRC
+
+- *(a) (8 pts)* List every true data dependency (RAW) in =I1..I5=, naming the producer, consumer, register, whether it stalls, and the exact resolution mechanism (=EX/MEM -> EX=, =MEM/WB -> EX=, or split-cycle RegFile).
+- *(b) (10 pts)* Draw the complete cycle-by-cycle pipeline execution table (marking stalls as =ID*= / =IF*=). State the total cycle count from =I1= entering =IF= to =I5= completing =WB= (and =MEM= for =sw=) and the uniform CPI.
+- *(c) (7 pts)* Now run the same 5 instructions on a 5-stage pipeline with /no forwarding/ (only split-cycle RegFile), inserting =nop= instructions as needed. State the number of =nop= instructions, total cycles, and speedup of the forwarding machine over the no-forwarding machine (equal clock periods).
+
+#+BEGIN_HINT
+Watch =I1 -> I2= (=lw= producing the /base address/ =$t1= of another =lw=) and =I2 -> I3= (=lw= producing =$t2= for =add=): both are immediate load-use hazards! Without forwarding, split-cycle RegFile lets a consumer's =ID= overlap the producer's =WB=, so each adjacent RAW dependency needs 2 =nop= instructions.
+#+END_HINT
+
+#+BEGIN_SOLUTION
+*(a) RAW dependencies*
+
+- =I1 -> I2= on =$t1= (base address): *Load-Use hazard* -> *1 stall*, then =MEM/WB -> EX=.
+- =I2 -> I3= on =$t2=: *Load-Use hazard* -> *1 stall*, then =MEM/WB -> EX=.
+- =I3 -> I4= on =$t3=: *EX hazard* -> *0 stalls*, resolved by =EX/MEM -> EX=.
+- =I4 -> I5= on =$t4= (store data): *EX hazard* -> *0 stalls*, resolved by =EX/MEM -> EX= (via =ForwardB= feeding =EX/MEM.WriteData=).
+- =I3 -> I5= on =$t3= (base address): distance 2 -> *0 stalls*, resolved by =MEM/WB -> EX=.
+- =I1 -> I4= on =$t1=: distance >= 3 -> *0 stalls* (written to RegFile well before =I4= reaches =ID=).
+
+*(b) Cycle-by-cycle pipeline table (2 stalls total)*
+
+#+BEGIN_SRC text
+    C1  C2  C3  C4  C5  C6  C7  C8  C9  C10 C11
+I1: IF  ID  EX  MEM WB
+I2:     IF  ID  ID* EX  MEM WB
+I3:         IF  IF* ID  ID* EX  MEM WB
+I4:                 IF  IF* ID  EX  MEM WB
+I5:                         IF  ID  EX  MEM (WB)
+#+END_SRC
+
+Total = *11 cycles* in the uniform 5-stage grid (=sw= commits memory in Cycle 10). Uniform $"CPI" = 11 / 5 = 2.2$.
+
+*(c) No-forwarding machine (split-cycle RegFile only)*
+
+- Each adjacent RAW pair (=I1 -> I2=, =I2 -> I3=, =I3 -> I4=, =I4 -> I5=) needs *2 =nop= instructions* so the consumer's =ID= aligns with the producer's =WB=.
+- Total = 8 =nop= instructions -> $5 + 8 = 13$ fetched instructions -> $13 + 4 = 17$ cycles.
+- Speedup = $17 / 11 approx 1.545 times$.
+#+END_SOLUTION
+
+* Long Question 4: Cache Organization, Address Breakdown, Trace, and AMAT (20 pts)
+
+A 32-bit byte-addressed processor has a *Direct-Mapped L1 Data Cache* with *8 blocks* and *16 bytes per block* (4 words per block).
+
+- *(a) (6 pts)* Determine the bit widths of the Byte Offset, Index, and Tag fields, and compute the total number of SRAM bits required to implement the cache (including 1 Valid bit per block; write-through, so no Dirty bit).
+- *(b) (10 pts)* Starting from an empty cache (all ~V = 0~), trace these byte addresses: =0x00000014=, =0x0000001C=, =0x00000094=, =0x00000050=, =0x00000018=, =0x00000114=, =0x00000090=. For each access, state =(Index, Tag, Hit/Miss, Miss Type)=, the overall hit rate, and the final valid =(Index, Tag)= pairs.
+- *(c) (4 pts)* Assume L1 Hit Time is =1 cycle=, Miss Penalty is =40 cycles=, 30% of instructions are =lw= / =sw= with a 5% D-cache miss rate, 100% I-cache hit rate, and base $"CPI" = 1.0$. Compute (i) data-access AMAT and (ii) effective CPI.
+
+#+BEGIN_HINT
+With 16-byte blocks ($2^4$) and 8 direct-mapped blocks ($2^3$), extract ~Index = (Addr >> 4) & 0x7~ and ~Tag = Addr >> 7~. Remember that two addresses in the same 16-byte range (like =0x14= and =0x1C=) share both Tag and Index.
+#+END_HINT
+
+#+BEGIN_SOLUTION
+*(a) Address fields and total SRAM bits*
+
+- Block size = $16 = 2^4$ B -> *Byte Offset = 4 bits* (=[3:0]=).
+- Number of blocks = $8 = 2^3$ -> *Index = 3 bits* (=[6:4]=).
+- *Tag* = $32 - 3 - 4 = 25$ bits (=[31:7]=).
+- Bits per block = $1 ("Valid") + 25 ("Tag") + 16 times 8 ("Data") = 154$ bits. Total SRAM = $8 times 154 = 1232$ bits.
+
+*(b) Trace (~Index = (Addr >> 4) & 7~, ~Tag = Addr >> 7~)*
+
+| Step | Byte Addr | Index | Tag | Result | Miss Type | Cache State Change |
+|------+------------+-------+-----+--------+------------+--------------------|
+| 1 | =0x00000014= | 1 | 0 | Miss | Compulsory | Set 1 <- (V = 1, T = 0) |
+| 2 | =0x0000001C= | 1 | 0 | Hit | -- | Same block =0x10..0x1F= |
+| 3 | =0x00000094= | 1 | 1 | Miss | Conflict | Set 1 <- (V = 1, T = 1), evicts T = 0 |
+| 4 | =0x00000050= | 5 | 0 | Miss | Compulsory | Set 5 <- (V = 1, T = 0) |
+| 5 | =0x00000018= | 1 | 0 | Miss | Conflict | Set 1 <- (V = 1, T = 0), evicts T = 1 |
+| 6 | =0x00000114= | 1 | 2 | Miss | Conflict | Set 1 <- (V = 1, T = 2), evicts T = 0 |
+| 7 | =0x00000090= | 1 | 1 | Miss | Conflict | Set 1 <- (V = 1, T = 1), evicts T = 2 |
+
+- *Hit rate*: $1 / 7 approx 14.3%$.
+- *Final valid cache entries*: Index =1= holds Tag =1=; Index =5= holds Tag =0=; the other 6 blocks remain invalid (~V = 0~).
+
+*(c) AMAT and effective CPI*
+
+- (i) $"AMAT" = 1 + 0.05 times 40 = 3.0$ cycles.
+- (ii) $"CPI"_"eff" = 1.0 + 0.30 times 0.05 times 40 = 1.0 + 0.60 = 1.60$.
+#+END_SOLUTION
+
+* Long Question 5: Procedures, Stack Frames, and Amdahl's Law (15 pts)
+
+- *(a) (9 pts)* The non-leaf procedure =compute(a, b)= receives integer arguments in =$a0= and =$a1=, uses saved register =$s0= internally, and calls =helper(x)= via =jal helper= (returning in =$v0=). After =helper= returns, =compute= still needs the original =$a0= to compute ~$v0 = $v0 + $a0 + $s0~ and returns. Write the minimal *prologue* and *epilogue* for =compute= with exact =$sp= offsets and clean LIFO restoration, and explain why =$s0=, =$ra=, and =$a0= must each be saved.
+- *(b) (6 pts)* A program spends 40% of its execution time in =lw= / =sw= instructions and 20% in =beq= instructions. Team A speeds up =lw= / =sw= by $4 times$ with a better cache; Team B speeds up =beq= by $2 times$ with a branch predictor. Using Amdahl's Law, which team achieves the higher overall speedup, and by how much?
+
+#+BEGIN_HINT
+Check both sides of the MIPS calling convention: =$ra= and =$s0= are preserved because =compute= is non-leaf and uses a callee-saved register, while =$a0= is caller-saved (meaning =helper= is allowed to overwrite it!).
+#+END_HINT
+
+#+BEGIN_SOLUTION
+*(a) Minimal prologue and epilogue (12-byte frame)*
+
+=compute= must allocate 3 words (12 bytes) on the downward-growing stack: =$ra= (because =jal helper= overwrites =$ra=), =$s0= (callee-saved register modified by =compute=), and =$a0= (caller-saved register that =helper= may clobber, yet =compute= needs its original value after the call):
+
+#+BEGIN_SRC text
+compute: addi $sp, $sp, -12     # allocate 3-word frame
+         sw   $ra, 8($sp)       # save return address (non-leaf)
+         sw   $s0, 4($sp)       # save callee-saved $s0
+         sw   $a0, 0($sp)       # save live caller-saved $a0 across jal
+         # ... body using $s0 + jal helper ...
+         lw   $a0, 0($sp)       # restore original $a0
+         add  $v0, $v0, $a0     # $v0 = helper(x) + a
+         add  $v0, $v0, $s0     # $v0 = helper(x) + a + $s0
+         lw   $s0, 4($sp)       # restore caller's $s0
+         lw   $ra, 8($sp)       # restore return address
+         addi $sp, $sp, 12      # deallocate 3-word frame
+         jr   $ra               # return to caller
+#+END_SRC
+
+*(b) Amdahl's Law comparison*
+
+- *Team A*: $S_A = 1 / ((1 - 0.40) + 0.40 / 4) = 1 / (0.60 + 0.10) = 1 / 0.70 approx 1.429 times$.
+- *Team B*: $S_B = 1 / ((1 - 0.20) + 0.20 / 2) = 1 / (0.80 + 0.10) = 1 / 0.90 approx 1.111 times$.
+- *Winner*: Team A achieves the higher overall speedup ($1.429 times$ vs. $1.111 times$, making Team A's machine $1.429 / 1.111 approx 1.286 times$ faster than Team B's).
+#+END_SOLUTION
+
+#+NAME: finals-long-stack-check
+#+EXERCISE: Exercise F1 — Verify a recursive factorial stack frame
+#+CHECK: 120
+#+BEGIN_SRC mips
+.text
+main:
+    li   $a0, 5             # compute fact(5) = 120
+    jal  fact
+    move $a0, $v0
+    li   $v0, 1
+    syscall
+    li   $a0, 10
+    li   $v0, 11
+    syscall
+    li   $v0, 10
+    syscall
+
+fact:
+    addi $sp, $sp, -8       # allocate 2-word frame ($ra, $a0)
+    sw   $ra, 4($sp)
+    sw   $a0, 0($sp)
+    slti $t0, $a0, 1
+    beq  $t0, $zero, fact_rec
+    li   $v0, 1
+    addi $sp, $sp, 8
+    jr   $ra
+fact_rec:
+    addi $a0, $a0, -1
+    jal  fact
+    lw   $a0, 0($sp)
+    lw   $ra, 4($sp)
+    addi $sp, $sp, 8
+    mul  $v0, $a0, $v0
+    jr   $ra
+#+END_SRC
+#+RESULTS:
+: 120
+
+* Sources
+
+#+BEGIN_SRC text
+HKUST ELEC2350 (Fall 2026) — Lectures 3, 5, 6, 7, 8, Tutorials 6–10, Labs 3–4, Homework 1 & 2
+Patterson & Hennessy, Computer Organization and Design (MIPS Edition), Chapters 1–5
+#+END_SRC

@@ -13,7 +13,7 @@ import {
   diagramKey,
   isTypstDiagram,
   mathKey,
-  RE_CODE_SPAN_SRC,
+  scanOrgInline,
   splitTypstMath,
   type TypstRenderOptions,
 } from './typst-source';
@@ -47,21 +47,10 @@ export interface RenderOptions {
   doc?: Document;
 }
 
-// Inline markup: *bold* /italic/ =code= ~verbatim~. Org emphasis border
-// rules: an opening marker must not follow a word character or `/` (so
-// `add/addu/sub` and `src/core/main.ts` stay plain), and a closing marker
-// must not precede one (so `x/y` mid-word never closes an italic). The
-// code-span body comes from typst-source so the renderer and the math
-// collector agree on where `=…=` ends.
-const RE_INLINE = new RegExp(
-  `(?<![\\w/])(\\*[^*\\s][^*]*\\*|\\/[^/\\s][^/]*\\/|${RE_CODE_SPAN_SRC}|~[^~\\s][^~]*~)(?![\\w/])`,
-  'g',
-);
-
 // Org link: `[[target]]` or `[[target][description]]`. Targets and
 // descriptions cannot contain `[`/`]`; that is org's own limitation.
-const RE_LINK = /\[\[([^\[\]]+)\](?:\[([^\]]*)\])?\]/;
 const RE_EXTERNAL = /^(?:https?:\/\/|mailto:)/i;
+const RE_IMAGE_PARA = /^\[\[(?:file:)?([^\[\]]+\.(?:png|jpe?g|webp|gif|svg))\](?:\[([^\]]*)\])?\]$/i;
 
 /** Missing math keys already reported; pages share one console. */
 const missingMathKeys = new Set<string>();
@@ -161,36 +150,6 @@ function renderLink(
   into.appendChild(a);
 }
 
-/** Emphasis inside one link-free run of text (links are extracted first,
- *  so an emphasis span cannot cross a link). */
-function renderEmphasis(
-  text: string,
-  into: HTMLElement,
-  doc: Document,
-  resolveLink: LinkResolver | undefined,
-  typst: TypstRenderOptions | undefined,
-): void {
-  for (const part of text.split(RE_INLINE)) {
-    if (part === '') continue;
-    const m = /^(\*|\/|=|~)([\s\S]+)\1$/.exec(part);
-    if (m === null) {
-      appendText(part, into, doc, typst);
-      continue;
-    }
-    const el = doc.createElement(
-      m[1] === '*' ? 'strong' : m[1] === '/' ? 'em' : 'code');
-    el.classList.add('lw-inline');
-    // Emphasis nests (/see =la= here/); code and verbatim are literal, so a
-    // `$` inside =…= must never become math.
-    if (m[1] === '*' || m[1] === '/') {
-      renderInline(m[2]!, el, { resolveLink, typst, doc });
-    } else {
-      el.textContent = m[2]!;
-    }
-    into.appendChild(el);
-  }
-}
-
 /** Render org inline markup and links into DOM children of `into`. */
 export function renderInline(
   text: string,
@@ -199,21 +158,28 @@ export function renderInline(
 ): void {
   const { resolveLink, typst } = options;
   const doc = options.doc ?? into.ownerDocument ?? document;
-  let rest = text;
-  let m: RegExpExecArray | null;
-  while ((m = RE_LINK.exec(rest)) !== null) {
-    renderEmphasis(rest.slice(0, m.index), into, doc, resolveLink, typst);
-    const target = m[1]!;
-    const desc = m[2];
-    // org's default description hides the file: scheme; an empty `[[target][]]`
-    // falls back to the target instead of rendering an empty anchor.
-    const label = desc !== undefined && desc !== ''
-      ? desc
-      : target.replace(/^file:/i, '');
-    renderLink(target, label, into, doc, resolveLink, typst);
-    rest = rest.slice(m.index + m[0].length);
+  for (const token of scanOrgInline(text)) {
+    if (token.kind === 'text') {
+      appendText(token.text, into, doc, typst);
+      continue;
+    }
+    if (token.kind === 'link') {
+      renderLink(token.target, token.label, into, doc, resolveLink, typst);
+      continue;
+    }
+    if (token.kind === 'emphasis') {
+      const el = doc.createElement(token.marker === '*' ? 'strong' : 'em');
+      el.classList.add('lw-inline');
+      renderInline(token.inner, el, { resolveLink, typst, doc });
+      into.appendChild(el);
+      continue;
+    }
+    // Code and verbatim are literal: a `$` inside =…= never becomes math.
+    const code = doc.createElement('code');
+    code.classList.add('lw-inline');
+    code.textContent = token.body;
+    into.appendChild(code);
   }
-  renderEmphasis(rest, into, doc, resolveLink, typst);
 }
 
 export function renderDocument(
@@ -253,6 +219,25 @@ export function renderDocument(
           break;
         }
         case 'para': {
+          const imgMatch = RE_IMAGE_PARA.exec(node.text.trim());
+          if (imgMatch !== null) {
+            const figure = dom.createElement('figure');
+            figure.className = 'lw-figure lw-image';
+            const img = dom.createElement('img');
+            img.src = imgMatch[1]!;
+            const capText = imgMatch[2]?.trim() ?? '';
+            img.alt = capText || imgMatch[1]!;
+            img.loading = 'lazy';
+            figure.appendChild(img);
+            if (capText !== '') {
+              const caption = dom.createElement('figcaption');
+              caption.className = 'lw-caption';
+              inline(capText, caption);
+              figure.appendChild(caption);
+            }
+            parent.appendChild(figure);
+            break;
+          }
           const p = dom.createElement('p');
           p.className = 'lw-para';
           inline(node.text, p);
@@ -347,7 +332,13 @@ export function renderDocument(
             mount.className = 'lw-block-slot';
             figure.appendChild(mount);
             parent.appendChild(figure);
-            lastBlock = { index: execIndex, node, mount, resultsEl: null };
+            // Every executable block gets an output/error slot immediately
+            // after it; #+RESULTS: (when present) seeds this same element.
+            const slot = dom.createElement('div');
+            slot.className = 'lw-results';
+            slot.dataset.test = 'results';
+            parent.appendChild(slot);
+            lastBlock = { index: execIndex, node, mount, resultsEl: slot };
             blocks.push(lastBlock);
           } else {
             const head = dom.createElement('figcaption');
@@ -380,6 +371,21 @@ export function renderDocument(
           break;
         }
         case 'results': {
+          const target = node.name !== null
+            ? blocks.find((b) => b.node.name === node.name) ?? null
+            : lastBlock;
+          if (target !== null) {
+            // Seed the block's own slot (created right after the block) with
+            // the canned transcript instead of duplicating the slot.
+            if (node.canned !== '' && target.resultsEl !== null) {
+              const pre = dom.createElement('pre');
+              pre.textContent = node.canned;
+              target.resultsEl.appendChild(pre);
+            }
+            break;
+          }
+          // A #+RESULTS: with no executable block before it (e.g. after a
+          // read-only listing) stays a standalone display slot.
           const slot = dom.createElement('div');
           slot.className = 'lw-results';
           slot.dataset.test = 'results';
@@ -389,10 +395,6 @@ export function renderDocument(
             slot.appendChild(pre);
           }
           parent.appendChild(slot);
-          const target = node.name !== null
-            ? blocks.find((b) => b.node.name === node.name) ?? null
-            : lastBlock;
-          if (target !== null) target.resultsEl = slot;
           break;
         }
       }

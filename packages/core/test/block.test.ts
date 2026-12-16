@@ -235,9 +235,11 @@ describe('BlockRuntime: run and reset', () => {
     expect(status.textContent).toContain('error · line 2: bad instruction');
     expect(error.hidden).toBe(false);
     expect(error.textContent).toBe('line 2: bad instruction');
-    // a failed load never reaches the engine and clears the canned result
+    // a failed load never reaches the engine and replaces the canned result
+    // with the error right below the block (not only in the inspector)
     expect(session.runCalls).toBe(0);
-    expect(root.querySelector("[data-test='results']")!.textContent).toBe('');
+    expect(root.querySelector("[data-test='results']")!.textContent)
+      .toBe('line 2: bad instruction');
 
     // a line-less failure (e.g. linker error) reports the message raw
     session.loadResult = { ok: false, message: 'undefined symbol' };
@@ -247,6 +249,39 @@ describe('BlockRuntime: run and reset', () => {
     error = root.querySelector<HTMLElement>("[data-test='block-error']")!;
     expect(status.textContent).toBe('error · undefined symbol');
     expect(error.textContent).toBe('undefined symbol');
+  });
+
+  it('surfaces a runtime failure in the output slot right after the block', async () => {
+    const { handle, root, session } = mount();
+    handles.push(handle);
+    session.state = () => [
+      { kind: 'console', id: 'out', title: 'Console', text: 'partial stdout\n' },
+      {
+        kind: 'listing', id: 'rows', title: 'Program',
+        rows: [{ addr: 0x400000, bytes: '00 00 00 00', text: 'div', line: 1, current: true }],
+      },
+    ];
+    let runCalls = 0;
+    session.run = async () => {
+      runCalls++;
+      if (runCalls === 1) return { finished: false, steps: 1, error: 'division by zero' };
+      return { finished: true, steps: 2 };
+    };
+
+    root.querySelector<HTMLButtonElement>("[data-test='block-run']")!.click();
+    await flushAsync();
+    const results = root.querySelector<HTMLElement>("[data-test='results']")!;
+    const error = results.querySelector<HTMLElement>("[data-test='block-error']")!;
+    expect(error.hidden).toBe(false);
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toBe('line 1: division by zero');
+    expect(results.textContent).toContain('partial stdout');
+
+    // the next clean run clears the error box but keeps the output slot
+    root.querySelector<HTMLButtonElement>("[data-test='block-run']")!.click();
+    await flushAsync();
+    expect(error.hidden).toBe(true);
+    expect(results.contains(error)).toBe(true);
   });
  });
 

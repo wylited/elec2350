@@ -176,7 +176,7 @@ MIPS provides three shift directions—logical left, logical right, and arithmet
 | =srlv=      | R      | ~rd = rt >>> (rs & 31)~              | Low 5 bits of =rs=  |
 | =srav=      | R      | ~rd = rt >> (rs & 31)~               | Low 5 bits of =rs=  |
 
-Check the operand order on variable shifts carefully: in =sllv ~rd, ~rt, ~rs=, the *second* operand (=~rt=) is the value being shifted and the *third* operand (=$rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
+Check the operand order on variable shifts carefully: in =sllv rd, rt, rs=, the *second* operand (=rt=) is the value being shifted and the *third* operand (=rs=) holds the shift count (only its low 5 bits, =rs & 31=, are used; bits 31..5 are ignored). In fixed shifts (=sll=, =srl=, =sra=), the =rs= encoding field is =00000=.
 
 ** Arithmetic meaning: multiply, unsigned divide, and floor division
 
@@ -475,7 +475,7 @@ main:
 
 Because an I-type instruction holds only 16 immediate bits, MIPS loads an arbitrary 32-bit constant in two instructions: =lui= (load upper immediate) followed by =ori= (OR immediate).
 
-=lui ~rt, imm16= copies =imm16= into bits 31..16 of =~rt= and zeroes bits 15..0. A following =ori ~rt, ~rt, low16= zero-extends =low16= to =0x0000low16= and ORs it into the cleared lower halfword without touching bits 31..16.
+=lui rt, imm16= copies =imm16= into bits 31..16 of =rt= and zeroes bits 15..0. A following =ori rt, rt, low16= zero-extends =low16= to =0x0000low16= and ORs it into the cleared lower halfword without touching bits 31..16.
 
 #+CAPTION: Constructing a 32-bit constant (=0x12345678=) in MIPS32 using =lui= for the upper 16 bits followed by =ori= with a zero-extended lower 16-bit immediate.
 #+BEGIN_SRC typst :results svg
@@ -642,7 +642,7 @@ The table below covers all four canonical HW1 Q4 traps with their verdict, hardw
 | =addi $t1, $t2, 65536=     | Invalid | =65536= exceeds 16-bit signed max =32767=    | =lui $at, 1=; =add $t1, $t2, $at=                                          |
 | =subi $t4, $t2, 0x39=      | Invalid | No =subi= opcode exists in MIPS32            | =addi $t4, $t2, -57= (negate =0x39= and use =addi=)                        |
 | =ori $t2, $t5, 0x1A2B3C4D= | Invalid | 32-bit immediate exceeds 16-bit =0..65535=   | =lui $at, 0x1A2B=; =ori $at, $at, 0x3C4D=; =or $t2, $t5, $at=              |
-| =sll $s5, $s2, 0x26=       | Invalid | =0x26= (=38=) exceeds 5-bit =shamt= (=0..31=) | =sll $s5, $s2, 31=; =sll $s5, $s5, 7= (or =add $s5, $zero, $zero=, since >=32 yields 0) |
+| =sll $s5, $s2, 0x26=       | Invalid | =0x26= (=38=) exceeds 5-bit =shamt= (=0..31=) | =sll $s5, $s2, 31=; =sll $s5, $s5, 7= (or =add $s5, $zero, $zero=, since ~>=32~ yields 0) |
 
 Notice the two ways to fix =sll $s5, $s2, 0x26=: splitting =38= into $31 + 7$ (=sll $s5, $s2, 31= followed by =sll $s5, $s5, 7=) is valid hardware MIPS, and because shifting any 32-bit word left by 32 or more bits pushes every bit out, the result is always =0=—so =add $s5, $zero, $zero= achieves the exact same result in one instruction.
 
@@ -682,7 +682,7 @@ Assemblers such as SPIM, MARS, and this browser kernel accept convenient pseudo-
 
 #+BEGIN_SOLUTION
 - *Q1 (Bitwise NOT):* =nor $t0, $t1, $zero=.
-- *Q2 (32-bit constant):* =lui $s0, 0 xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
+- *Q2 (32-bit constant):* =lui $s0, 0xABCD= then =ori $s0, $s0, 0x8001=. Using =addi= would sign-extend =0x8001= to =0xFFFF8001=, borrowing 1 from =0xABCD= and producing =0xABCC8001=.
 - *Q3 (Shift comparison):* =srl= gives =0x7FFFFFFC= (=2147483644=); =sra= gives =0xFFFFFFFC= (=-4=).
 - *Q4 (Validity check):* Invalid because $40000 > 32767$; rewrite as =ori $at, $zero, 40000= followed by =add $t0, $t1, $at=.
 - *Q5 (HW1 Q3 variant):* =srl= yields =0x00123456=, and =andi 0x00FF= extracts the low byte =0x00000056= (=86=).
@@ -710,7 +710,7 @@ main:
 #+RESULTS:
 : 86
 #+BEGIN_HINT
-Use =ori= rather than =addi= to attach the lower 16 bits after =lui=. Because =ori= *zero-extends* its immediate (=0x00005678=), bitwise OR leaves bits =[31:16]= untouched for any lower half. By contrast, =addi= *sign-extends* its immediate: if bit 15 of the lower half were =1= (any value $>=$ =0x8000=), =addi= would treat it as a negative number (=0xFFFFxxxx=) and borrow =1= from the upper 16 bits placed by =lui=.
+Use =ori= rather than =addi= to attach the lower 16 bits after =lui=. Because =ori= *zero-extends* its immediate (=0x00005678=), bitwise OR leaves bits =[31:16]= untouched for any lower half. By contrast, =addi= *sign-extends* its immediate: if bit 15 of the lower half were =1= (any value >= =0x8000=), =addi= would treat it as a negative number (=0xFFFFxxxx=) and borrow =1= from the upper 16 bits placed by =lui=.
 #+END_HINT
 
 * Common traps

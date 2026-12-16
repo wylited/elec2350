@@ -505,7 +505,7 @@ stalls:
 | Inst | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 |
 |------+----+----+----+----+----+----+----+----+----+-----+-----|
 | =I1 lw $t0= | IF | ID | EX | MEM | WB |  |  |  |  |  |  |
-| =I2 sub $t1= |  | IF | ID | * | EX | MEM | WB |  |  |  |  |
+| =I2 sub $t1= |  | IF | ID | stall | EX | MEM | WB |  |  |  |  |
 | =I3 add $t0= |  |  | IF | IF | ID | EX | MEM | WB |  |  |  |
 | =I4 add $t2= |  |  |  |  | IF | ID | EX | MEM | WB |  |  |
 | =I5 sub $t3= |  |  |  |  |  | IF | ID | EX | MEM | WB |  |
@@ -781,9 +781,15 @@ CPUs:
 
 | DrMIPS configuration file | Hardware | Behavior on RAW hazards |
 |---------------------------+----------+-------------------------|
-| =pipeline-no-hazard-detection.cpu= | No HDU, no fwd | Silent bug (~$a0 = 0~ vs =16=); needs 3 =nop= instructions |
+| =pipeline-no-hazard-detection.cpu= | No HDU, no fwd (29 components) | Silent bug (~add $a0, $t2, $t1~ reads stale =0 + 0 = 0= vs =16=); needs 3 =nop= instructions |
 | =pipeline-hazard-detection-no-forwarding.cpu= | HDU only | Correct; 2 stall cycles per RAW |
 | =pipeline.cpu= | Full fwd + HDU | Correct; 0 ALU-ALU stalls, 1 load-use |
+
+* Beyond the 5-stage pipeline (L7 v1 slides 94–97)
+
+- *Multi-cycle functional units*: slow operations (integer multiply/divide or slow data memory) can span multiple =EX= cycles without stretching the global clock period for every other instruction.
+- *Super-pipelining*: splitting stages into finer sub-stages raises clock frequency at the cost of deeper branch misprediction penalties and more forwarding paths.
+- *Multiple-issue (VLIW and superscalar)*: fetching and issuing 2+ instructions per clock pushes steady-state $"CPI" < 1$ (higher IPC), using either compiler-scheduled bundles (VLIW) or dynamic hardware dependency checking (superscalar).
 
 * Drill
 

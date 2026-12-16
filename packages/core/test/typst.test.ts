@@ -142,11 +142,10 @@ describe('collectTypstSources', () => {
       '[[page][see $x$]] and [[$y$][label]]',
     ].join('\n');
     const got = collectTypstSources(parseOrg(org));
-    // Bold/italic recurse like render.ts; the dollars around `*b*` are split
-    // apart by the emphasis pass, so the browser shows no math there. A link
-    // description (or, when absent, its `file:`-stripped target) is inline
-    // content; the raw target is not.
-    expect(got.math.map((m) => m.src)).toEqual(['E = mc^2', 'x']);
+    // Math protects its contents from emphasis/code syntax, emphasis recurses
+    // like render.ts, and a link description (or, when absent, its
+    // `file:`-stripped target) is inline content; the raw target is not.
+    expect(got.math.map((m) => m.src)).toEqual(['E = mc^2', 'a *b* c', 'x']);
   });
 
   it('scans the default label of a description-less link', () => {

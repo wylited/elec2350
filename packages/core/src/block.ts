@@ -295,7 +295,9 @@ export class BlockRuntime {
     this.errorEl.dataset.test = 'block-error';
     this.errorEl.setAttribute('role', 'alert');
     this.errorEl.hidden = true;
-    this.el.appendChild(this.errorEl);
+    // Errors appear in the output slot right after the block (falling back
+    // inside the block when a host mounts without a results slot).
+    (this.resultsEl ?? this.el).appendChild(this.errorEl);
 
     mount.appendChild(this.el);
 
@@ -410,7 +412,12 @@ export class BlockRuntime {
       if (this.disposed || this.executionEpoch !== epoch) return;
       // a kernel throw must not brick the block (busy flag, outline)
       this.setRunning(false);
-      this.statusError(`error · ${(err instanceof Error ? err.message : String(err))}`);
+      const message = err instanceof Error ? err.message : String(err);
+      this.statusError(`error · ${message}`);
+      this.setError({ message });
+      if (this.resultsEl !== null) {
+        renderBlockResults(this.resultsEl, this.session.state(), this.doc, this.errorEl);
+      }
       if (!exerciseChecked) this.exerciseCtrl.record(false, this.consoleText());
     } finally {
       this.busy = false;
@@ -509,7 +516,12 @@ export class BlockRuntime {
       // a reset during the await already owns the block's state
       if (this.disposed || this.executionEpoch !== epoch) return;
       this.setRunning(false);
-      this.statusError(`error · ${(err instanceof Error ? err.message : String(err))}`);
+      const message = err instanceof Error ? err.message : String(err);
+      this.statusError(`error · ${message}`);
+      this.setError({ message });
+      if (this.resultsEl !== null) {
+        renderBlockResults(this.resultsEl, this.session.state(), this.doc, this.errorEl);
+      }
       // A thrown step never reaches a result: do not leave the badge
       // stuck on "running".
       this.exerciseCtrl.record(false, this.consoleText());
@@ -551,7 +563,7 @@ export class BlockRuntime {
     this.setRunning(false);
     this.setError(null);
     this.setMarks({ current: null });
-    if (this.resultsEl !== null) this.resultsEl.textContent = '';
+    if (this.resultsEl !== null) this.resultsEl.replaceChildren(this.errorEl);
     const shared = this.shared;
     this.status(shared !== undefined && shared.supported
       ? 'reset · shared session'
@@ -627,16 +639,27 @@ export class BlockRuntime {
 
   private syncAfterExecution(result?: RunResult): void {
     const panels = this.session.state();
-    if (this.resultsEl !== null) renderBlockResults(this.resultsEl, panels, this.doc);
     const listing = panels.find(
       (p: Panel): p is Extract<Panel, { kind: 'listing' }> => p.kind === 'listing');
     const row = listing?.rows.find((r) => r.current);
-    // a runtime failure marks its line red; a breakpoint pause pins the
-    // editor to the paused line. Either way, the other mark is cleared so a
-    // stale decoration cannot survive into the next execution.
+    // a runtime failure shows immediately in the error box and output slot
+    // and marks its line red; a breakpoint pause pins the editor to the
+    // paused line. Either way, the other mark is cleared so a stale
+    // decoration cannot survive into the next execution.
     if (result?.error !== undefined && result.error !== '') {
+      this.setError({
+        ...(row?.line !== undefined ? { line: row.line } : {}),
+        message: result.error,
+      });
+      if (this.resultsEl !== null) {
+        renderBlockResults(this.resultsEl, panels, this.doc, this.errorEl);
+      }
       this.setMarks({ current: null, error: row?.line ?? null });
       return;
+    }
+    this.setError(null);
+    if (this.resultsEl !== null) {
+      renderBlockResults(this.resultsEl, panels, this.doc, this.errorEl);
     }
     this.setMarks({ current: result?.pausedAt ?? row?.line ?? null, error: null });
   }
@@ -652,8 +675,9 @@ export class BlockRuntime {
     );
     this.setError(load);
     this.setMarks({ current: null });
-    // a program that does not load has no result to show
-    if (this.resultsEl !== null) this.resultsEl.replaceChildren();
+    // a program that does not load has no stdout to show — only the error,
+    // which lives in the block's output slot right below the editor.
+    if (this.resultsEl !== null) this.resultsEl.replaceChildren(this.errorEl);
   }
 
   private reportResult(result: RunResult, mode: 'finished' | 'step'): void {

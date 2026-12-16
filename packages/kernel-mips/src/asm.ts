@@ -49,6 +49,7 @@ export interface AssembleOptions {
   dataBase?: number;
   entry?: number;
   dialect?: Dialect;
+  /** Byte order for `.word`/`.half` and sub-word loads/stores (default `'big'`). */
   endian?: Endian;
 }
 /** Alias used by callers that prefer the shorter name. */
@@ -585,7 +586,7 @@ export function assemble(src: string, options: AssembleOptions = {}): AssembleRe
     dataBase: options.dataBase ?? DATA_BASE,
     entry: options.entry ?? TEXT_BASE,
     dialect: options.dialect ?? 'spim',
-    endian: options.endian ?? 'little',
+    endian: options.endian ?? 'big',
   };
   const { lines, comments } = lex(src);
   const errors: AsmError[] = [];
